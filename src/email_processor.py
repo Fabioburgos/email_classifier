@@ -93,7 +93,7 @@ class EmailProcessor:
             print(f'De: {sender}')
 
             # *** VALIDACIÓN DEL DOMINIO ***
-            if not self.email_processing.validate_authorized_domain(sender):
+            if not self.validate_authorized_domain(sender):
                 print(f"Dominio no autorizado: {sender}")
                 if 'no autorizados' in folders:
                     resultado_move = self.email_operations.move_email_to_folder(message_id, folders['no autorizados'])
