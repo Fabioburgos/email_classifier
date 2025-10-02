@@ -406,7 +406,30 @@ class FolderManager:
                         'priority': 'high'
                     })
             
-            # 2. Obtener carpetas comunes (inbox, sent, etc.)
+            # 2. Buscar carpeta "Incidentes" (prioridad alta)
+            print('Buscando carpeta "Incidentes"...')
+            try:
+                todas_las_carpetas = self.get_all_folders()
+                for folder in todas_las_carpetas:
+                    folder_name = folder.get('displayName', '').strip()
+                    folder_name_lower = folder_name.lower()
+                    
+                    # Buscar "Incidentes" de manera flexible
+                    if ('incidente' in folder_name_lower or 
+                        folder_name_lower == 'incidentes' or
+                        folder_name_lower == 'incident'):
+                        
+                        carpetas_busqueda.append({
+                            'id': folder.get('id'),
+                            'name': folder_name,
+                            'priority': 'high'
+                        })
+                        print(f'Carpeta "Incidentes" encontrada: {folder_name} (ID: {folder.get("id")})')
+                        break
+            except Exception as e:
+                print(f'Error buscando carpeta Incidentes: {str(e)}')
+            
+            # 3. Obtener carpetas comunes (inbox, sent, etc.)
             carpetas_comunes = ['inbox', 'sentitems', 'deleteditems', 'drafts']
             
             for carpeta_comun in carpetas_comunes:
@@ -421,7 +444,7 @@ class FolderManager:
                 except:
                     continue
             
-            # 3. Ordenar por prioridad (high primero)
+            # 4. Ordenar por prioridad (high primero)
             carpetas_busqueda.sort(key = lambda x: 0 if x['priority'] == 'high' else 1)
             
             print(f'Carpetas para búsqueda: {len(carpetas_busqueda)}')
