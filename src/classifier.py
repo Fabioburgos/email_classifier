@@ -1,15 +1,32 @@
 # src/classifier.py -> 'Clasificación avanzada de emails con normalización integrada'
 
 import os
-from openai import OpenAI
+from openai import AzureOpenAI
 from dotenv import load_dotenv
 from utils.prompt_examples import EXAMPLES
 from utils.email_normalizer import EmailBodyNormalizer
 
 load_dotenv()
 
-api_key = os.getenv('OPENAI_API_KEY')
-client = OpenAI(api_key = api_key)
+azure_endpoint = os.getenv('AZURE_OPENAI_O1MINI_ENDPOINT')
+azure_api_key = os.getenv('AZURE_OPENAI_O1MINI_API_KEY')
+azure_api_version = os.getenv('AZURE_OPENAI_O1MINI_API_VERSION')
+azure_deployment_name = os.getenv('AZURE_OPENAI_DEPLOYMENT_NAME', 'gpt-4o-mini')  
+
+if not all([azure_endpoint, azure_api_key, azure_api_version]):
+    raise ValueError(
+        "Las siguientes variables de entorno deben estar configuradas:\n"
+        "- AZURE_OPENAI_O1MINI_ENDPOINT\n"
+        "- AZURE_OPENAI_O1MINI_API_KEY\n"
+        "- AZURE_OPENAI_O1MINI_API_VERSION"
+    )
+
+# INICIALIZAR CLIENTE DE AZURE OPENAI
+client = AzureOpenAI(
+    api_key = azure_api_key,
+    api_version = azure_api_version,
+    azure_endpoint = azure_endpoint
+)
 
 # INICIALIZAR NORMALIZADOR GLOBALMENTE
 normalizer = EmailBodyNormalizer()
@@ -182,6 +199,11 @@ def build_prompt(email_body: str, normalized_data: dict = None) -> str:
     if normalized_data:
         normalization_section = "\n**ANÁLISIS ESTRUCTURADO DEL CORREO:**\n"
         
+        # Mostrar estadísticas de limpieza
+        if normalized_data.get('estadisticas'):
+            stats = normalized_data['estadisticas']
+            normalization_section += f"Texto limpiado: {stats['longitud_original']} -> {stats['longitud_final']} caracteres (reducción: {stats['reduccion_porcentaje']:.1f}%)\n"
+        
         # Agregar acciones detectadas
         if normalized_data.get('acciones'):
             normalization_section += f"Acciones identificadas: {', '.join(normalized_data['acciones'])}\n"
@@ -283,17 +305,21 @@ def build_prompt(email_body: str, normalized_data: dict = None) -> str:
 
 def classify_email(email_body: str, debug: bool = False) -> str:
     """
-    Clasifica el cuerpo del correo electrónico utilizando GPT-4o-mini con normalización integrada.
-    VERSIÓN MEJORADA con mayor precisión en ALTA/BAJA.
+    Clasifica el cuerpo del correo electrónico utilizando Azure OpenAI con normalización integrada.
     """
     
     # PASO 1: NORMALIZAR EL EMAIL
     try:
+        print(f"\n{'='*80}")
+        print("CLASIFICACIÓN CON NORMALIZACIÓN MEJORADA")
+        print(f"{'='*80}")
+
         normalized_data = normalizer.normalize_email_body(email_body)
         
         if debug:
-            print(f"DEBUG - Texto original: {email_body[:100]}...")
-            print(f"DEBUG - Texto normalizado: {normalized_data['texto_normalizado'][:100]}...")
+            print(f"\nDEBUG - Texto original: {email_body}")
+            print(f"DEBUG - Texto normalizado: {normalized_data['texto_normalizado']}")
+            print(f"DEBUG - Reducción: {normalized_data['estadisticas']['reduccion_porcentaje']:.1f}%")
             print(f"DEBUG - Acciones detectadas: {normalized_data['acciones']}")
             print(f"DEBUG - Entidades detectadas: {list(normalized_data['entidades'].keys())}")
         
@@ -307,7 +333,7 @@ def classify_email(email_body: str, debug: bool = False) -> str:
     # PASO 3: CLASIFICAR CON GPT CON PARÁMETROS OPTIMIZADOS
     try:
         response = client.chat.completions.create(
-            model = "gpt-4o-mini",
+            model = azure_deployment_name,
             messages = [
                 {
                     "role": "system", 
@@ -394,6 +420,10 @@ def classify_email(email_body: str, debug: bool = False) -> str:
             print(f"DEBUG - Respuesta del modelo: '{classification}'")
             print(f"DEBUG - Clasificación final: '{final_classification}'")
         
+        print(f"\n{'='*80}")
+        print(f"RESULTADO: {final_classification}")
+        print(f"{'='*80}\n")
+        
         return final_classification
             
     except Exception as e:
@@ -453,7 +483,7 @@ def classify_email_legacy(email_body: str) -> str:
     
     try:
         response = client.chat.completions.create(
-            model = "gpt-4o-mini",
+            model = azure_deployment_name,
             messages = [
                 {
                     "role": "system", 
