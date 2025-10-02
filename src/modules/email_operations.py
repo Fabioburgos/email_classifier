@@ -218,13 +218,19 @@ class EmailOperations:
             print(f"=== MOVIMIENTO A HIL MEJORADO ===")
             print(f"Message ID: {message_id}")
             
-            # 1. Validar token de acceso
+            # 1. Forzar obtención del token si no existe
             if not self.graph_client._access_token:
-                return {
-                    'success': False,
-                    'error': 'Token de acceso no configurado',
-                    'message_id': message_id
-                }
+                print("Token no presente, obteniendo token...")
+                try:
+                    self.graph_client._get_access_token()
+                    print(f"Token obtenido: {bool(self.graph_client._access_token)}")
+                except Exception as e:
+                    return {
+                        'success': False,
+                        'error': f'Error obteniendo token: {str(e)}',
+                        'message_id': message_id,
+                        'details': 'Verificar CLIENT_ID, CLIENT_SECRET, TENANT_ID'
+                    }
             
             # 2. Validar que el mensaje existe usando búsqueda mejorada
             message_info = self.email_search.validate_message_exists_enhanced(message_id)

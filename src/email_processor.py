@@ -109,8 +109,9 @@ class EmailProcessor:
             
             # *** CLASIFICACIÓN ***
             print('Enviando al clasificador...')
-            body_for_classifier = self.email_processing.extract_plain_text_from_html(body) if body else ''
-            print(f"Texto para clasificador: '{body_for_classifier[:100]}...'")
+            body_plain = self.email_processing.extract_plain_text_from_html(body) if body else ''
+            body_for_classifier = self.email_processing.clean_email_body(body_plain) # ← AGREGAR LIMPIEZA
+            print(f"Texto para clasificador: '{body_for_classifier}'")
             
             email_content = f"Subject: {subject}\n\nFrom: {sender}\n\n{body}"
             
@@ -348,11 +349,28 @@ class EmailProcessor:
             print(f"Procesando {len(message_ids)} emails para mover a HIL (con búsqueda mejorada)")
             
             # Validar token antes de procesar
-            if not self.graph_client._access_token:
-                return {
-                    'success': False,
-                    'error': 'Token de acceso no configurado - revisar variables de entorno'
-                }
+            # Forzar obtención del token si no existe
+            if self.graph_client:
+                if not self.graph_client._access_token:
+                    print("ADVERTENCIA: Token no presente, intentando obtener token...")
+                    try:
+                        # Forzar obtención del token
+                        token = self.graph_client._get_access_token()
+                        print(f"Token obtenido exitosamente: {bool(token)}")
+                        print(f"Token length: {len(token) if token else 0}")
+                    except Exception as e:
+                        print(f"ERROR CRÍTICO obteniendo token: {str(e)}")
+                        import traceback
+                        print(f"Traceback: {traceback.format_exc()}")
+                        return {
+                            'success': False,
+                            'error': f'Error obteniendo token de acceso: {str(e)}',
+                            'details': 'Verificar CLIENT_ID, CLIENT_SECRET, TENANT_ID en variables de entorno'
+                        }
+                else:
+                    print(f"Token ya presente, length: {len(self.graph_client._access_token)}")
+            
+            print(f"DEBUG - Access token presente DESPUÉS: {bool(self.graph_client._access_token) if self.graph_client else False}")
             
             # Procesar cada email individualmente usando el método mejorado
             for i, message_id in enumerate(message_ids, 1):
