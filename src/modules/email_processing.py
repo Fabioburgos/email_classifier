@@ -5,11 +5,13 @@ import json
 import datetime
 import requests
 from .email_operations import EmailOperations
+from utils.email_normalizer import EmailBodyNormalizer
 from utils.email_conversation_parser import extract_email_history
 
 
 class EmailProcessing:
     def __init__(self):
+        self.normalizer = EmailBodyNormalizer()
         self.email_operations = EmailOperations()
 
     def extract_plain_text_from_html(self, html_content):
@@ -36,6 +38,42 @@ class EmailProcessing:
         except Exception as e:
             print(f"Error extrayendo texto plano: {str(e)}")
             return html_content
+    
+    def clean_email_body(self, body_text):
+        """
+        NUEVA FUNCIÓN: Limpia el cuerpo del email eliminando firmas empresariales.
+        
+        Args:
+            body_text (str): Texto del cuerpo del email
+            
+        Returns:
+            str: Texto limpio sin firmas ni disclaimers
+        """
+        try:
+            if not body_text:
+                return ''
+            
+            print(f"\n{'='*80}")
+            print("LIMPIANDO CUERPO DE EMAIL")
+            print(f"{'='*80}")
+            print(f"Longitud original: {len(body_text)} caracteres")
+            
+            # Usar el normalizador para limpiar el texto
+            normalized_data = self.normalizer.normalize_email_body(body_text)
+            
+            # Obtener el texto normalizado (sin firmas, sin acentos, sin ruido)
+            cleaned_text = normalized_data['texto_normalizado']
+            
+            print(f"Longitud limpia: {len(cleaned_text)} caracteres")
+            print(f"Reducción: {normalized_data['estadisticas']['reduccion_porcentaje']:.1f}%")
+            print(f"\nTexto limpio: {cleaned_text[:200]}...")
+            
+            return cleaned_text
+            
+        except Exception as e:
+            print(f"Error limpiando cuerpo de email: {str(e)}")
+            # En caso de error, devolver el texto original
+            return body_text
 
     def extract_nested_email_history(self, body_html, body_plain = None):
         """
@@ -60,22 +98,22 @@ class EmailProcessing:
             # LOG DETALLADO para debugging - ARREGLADO
             for i, msg in enumerate(messages, 1):
                 print(f"Mensaje {i}:")
-                print(f"   De: {msg.get('from', 'Desconocido')}")
+                print(f"De: {msg.get('from', 'Desconocido')}")
                 
                 # ARREGLAR el error del subject - usar get con valor por defecto y validar
                 subject = msg.get('subject') or 'Sin asunto'
                 subject_preview = subject[:50] + "..." if len(subject) > 50 else subject
-                print(f"   Asunto: {subject_preview}")
+                print(f"Asunto: {subject_preview}")
                 
-                print(f"   Cliente: {msg.get('client_type', 'Unknown')}")
+                print(f"Cliente: {msg.get('client_type', 'Unknown')}")
                 
                 # ARREGLAR el error del content - usar get con valor por defecto y validar
                 content = msg.get('content') or ''
                 content_preview = content[:100] + "..." if len(content) > 100 else content
-                print(f"   Contenido: {content_preview}")
+                print(f"Contenido: {content_preview}")
                 
-                print(f"   Headers detectados: {msg.get('has_headers', False)}")
-                print(f"   Secuencia: {msg.get('sequence', i)}")
+                print(f"Headers detectados: {msg.get('has_headers', False)}")
+                print(f"Secuencia: {msg.get('sequence', i)}")
             
             # RETORNAR SOLO EL CONTENIDO como lo espera el sistema actual
             contenido_simple = []
@@ -122,14 +160,28 @@ class EmailProcessing:
             # 3. Extraer body content
             body_content = message.get('body', {})
             body_html = body_content.get('content', '') if body_content.get('contentType') == 'html' else ''
-           
-            # 4. bodyPlain: usar el MISMO texto que se envía al clasificador
-            body_plain = body_for_classifier
-           
-            # Si no tenemos el body del clasificador, extraerlo del HTML
-            if not body_plain and body_html:
-                body_plain = self.extract_plain_text_from_html(body_html)
-           
+            
+            # 4. bodyPlain: CRÍTICO - Limpiar el texto antes de enviarlo
+            print(f"\n{'='*80}")
+            print("PREPARANDO BODY PLAIN PARA API EXTERNA")
+            print(f"{'='*80}")
+
+            # Si tenemos el body del clasificador (ya limpio), usarlo
+            if body_for_classifier:
+                print("Usando body del clasificador (ya limpio)")
+                body_plain = body_for_classifier
+            # Si no, extraer del HTML y limpiar
+            elif body_html:
+                print("Extrayendo texto de HTML y limpiando...")
+                text_from_html = self.extract_plain_text_from_html(body_html)
+                # NUEVO: Limpiar firmas empresariales
+                body_plain = self.clean_email_body(text_from_html)
+            else:
+                body_plain = ""
+            
+            print(f"Body plain final: {len(body_plain)} caracteres")
+            print(f"Preview: {body_plain[:200]}...")
+
             # 5. Extraer fecha del correo
             email_date = ''
             if message.get('receivedDateTime'):
@@ -139,9 +191,13 @@ class EmailProcessing:
             elif message.get('createdDateTime'):
                 email_date = message.get('createdDateTime')
             else:
-                email_date = datetime.utcnow().isoformat() + 'Z'
+                email_date = datetime.datetime.utcnow().isoformat() + 'Z'
            
-            # *** SEPARAR ATTACHMENTS E IMÁGENES ***
+            # 6. SEPARAR ATTACHMENTS E IMÁGENES
+            print(f"\nPROCESANDO ATTACHMENTS")
+            print(f"{'='*80}")
+            print(f"Total de attachments recibidos: {len(attachments)}")
+            
             processed_attachments = []
             binary_data = {}
             image_counter = 0
@@ -163,6 +219,7 @@ class EmailProcessing:
                         'name': attachment_name,
                         'size': attachment_size
                     }
+                    print(f"Agregado a binary_data['{key}']")
                     image_counter += 1
                 else:
                     # Los demás archivos van a attachments
@@ -172,23 +229,42 @@ class EmailProcessing:
                         'size': attachment_size,
                         'contentBytes': attachment_content
                     })
+                    print(f"Agregado a attachments[]")
             
-            # 6. OBTENER EL .EML COMPLETO DEL EMAIL PRINCIPAL 
+            print(f"\nResultado de procesamiento:")
+            print(f"Imágenes en binary: {image_counter}")
+            print(f"Otros attachments: {len(processed_attachments)}")
+            
+            # 7. OBTENER EL .EML COMPLETO
+            print(f"\nOBTENIENDO ARCHIVO .EML DEL EMAIL PRINCIPAL")
             eml_base64 = self.email_operations.get_email_as_base64(message_id)
 
-            # 7. Extraer historial de conversación 
-            print("Extrayendo historial con parser robusto...")
+            if eml_base64:
+                print(f"Archivo .EML obtenido: {len(eml_base64)} caracteres (base64)")
+            else:
+                print("No se pudo obtener el archivo .EML")
+
+            # 8. Extraer historial de conversación 
+            print(f"\n{'='*80}")
+            print("EXTRAYENDO HISTORIAL DE CONVERSACIÓN")
+            print(f"{'='*80}")
+
             email_history = self.extract_nested_email_history(body_html, body_plain)
             
             if email_history:
                 print(f"Historial de conversación encontrado: {len(email_history)} mensajes")
                 for i, contenido in enumerate(email_history):
-                    preview = contenido[:50] + "..." if len(contenido) > 50 else contenido
-                    print(f"  Mensaje {i+1}: {preview}")
+                    preview = contenido[:80] + "..." if len(contenido) > 80 else contenido
+                    print(f"Mensaje {i+1}: {preview}")
             else:
-                print("No se encontró historial de conversación")
+                print("No se encontró historial de conversación (email único)")
            
             # *** FORMATO EXACTO ***
+
+            print(f"\n{'='*100}")
+            print("CONSTRUYENDO PAYLOAD FINAL")
+            print(f"{'='*100}")
+
             email_data = {
                 "json": {
                     "id": str(message_id),
@@ -204,7 +280,7 @@ class EmailProcessing:
                     "text": body_plain,
                     "textAsHtml": body_html,
                     "attachments": processed_attachments,
-                    "email_history": email_history  # ← NUEVO CAMPO
+                    "email_history": email_history
                 },
                 "binary": binary_data
             }
@@ -238,18 +314,21 @@ class EmailProcessing:
         """
         Valida que el payload tenga la estructura exacta esperada.
         """
-        print('Validando estructura del payload...')
+        print(f"\n{'='*80}")
+        print('VALIDANDO ESTRUCTURA DEL PAYLOAD')
+        print(f"{'='*80}")
+
         errores = []
 
         try:
-            # Validar estructura principal
+            # ========== VALIDACIÓN ESTRUCTURA PRINCIPAL ==========
             if 'json' not in email_data:
                 errores.append("Falta la clave 'json'")
             
             if 'binary' not in email_data:
                 errores.append("Falta la clave 'binary'")
             
-            # Validar estructura del json
+            # ========== VALIDACIÓN JSON ==========
             json_data = email_data.get('json', {})
             
             campos_requeridos = ['id', 'subject', 'from', 'date', 'text', 'textAsHtml', 'attachments']
@@ -286,48 +365,82 @@ class EmailProcessing:
             if not isinstance(json_data.get('attachments', []), list):
                 errores.append("'json.attachments' debe ser array")
             
-            # Validar estructura del binary (image es OPCIONAL)
+            # ========== Validación email_history ==========
+            if 'email_history' in json_data and not isinstance(json_data['email_history'], list):
+                errores.append("'json.email_history' debe ser array")
+            
+            # ========== VALIDACIÓN BINARY (CLAVES DINÁMICAS) ==========
             binary_data = email_data.get('binary', {})
+
             if not isinstance(binary_data, dict):
                 errores.append("'binary' debe ser un objeto")
-            else:
-                # Solo validar 'image' SI EXISTE en binary
-                if "image" in binary_data:
-                    if not isinstance(binary_data["image"], list):
-                        errores.append("'binary.image' debe ser un array")
-                    else:
-                        for idx, img in enumerate(binary_data["image"]):
-                            if not isinstance(img, dict):
-                                errores.append(f"'binary.image[{idx}]' debe ser un objeto")
-                                continue
-                            for key in ["contentType", "data", "name", "size"]:
-                                if key not in img:
-                                    errores.append(f"Falta 'binary.image[{idx}].{key}'")
-                                else:
-                                    # Validación de tipos
-                                    if key in ["contentType", "data", "name"] and not isinstance(img[key], str):
-                                        errores.append(f"'binary.image[{idx}].{key}' debe ser string")
-                                    if key == "size" and not isinstance(img[key], int):
-                                        errores.append(f"'binary.image[{idx}].size' debe ser int")
+            elif len(binary_data) > 0:
+                print(f"binary es un diccionario con {len(binary_data)} claves")
+                for key, img in binary_data.items():
+                        if not key.startswith('image_'):
+                            errores.append(f"Clave inesperada en binary: '{key}' (se espera formato 'image_N')")
+                            continue
+                        
+                        # Extraer el número después de 'image_'
+                        try:
+                            int(key.split('_')[1])
+                        except (IndexError, ValueError):
+                            errores.append(f"Formato de clave inválido: '{key}' (debe ser 'image_0', 'image_1', etc.)")
+                            continue
+                        
+                        # Validar que el valor sea un objeto
+                        if not isinstance(img, dict):
+                            errores.append(f"'binary.{key}' debe ser un objeto")
+                            continue
+                        
+                        for field in ["contentType", "data", "name", "size"]:
+                            if field not in img:
+                                errores.append(f"Falta 'binary.{key}.{field}'")
+                            elif field in ["contentType", "data", "name"] and not isinstance(img[field], str):
+                                errores.append(f"'binary.{key}.{field}' debe ser string")
+                            elif field == "size" and not isinstance(img[field], int):
+                                errores.append(f"'binary.{key}.size' debe ser int")
             
+            # ========== VALIDACIÓN ATTACHMENTS ==========
+            attachments = json_data.get('attachments', [])
+            for idx, att in enumerate(attachments):
+                if not isinstance(att, dict):
+                    errores.append(f"attachments[{idx}] debe ser un objeto")
+                    continue
+                
+                for field in ['name', 'contentType', 'size', 'contentBytes']:
+                    if field not in att:
+                        errores.append(f"Falta 'attachments[{idx}].{field}'")
+                    elif field in ['name', 'contentType', 'contentBytes'] and not isinstance(att[field], str):
+                        errores.append(f"'attachments[{idx}].{field}' debe ser string")
+                    elif field == 'size' and not isinstance(att[field], int):
+                        errores.append(f"'attachments[{idx}].size' debe ser int")
+
+            # ========== RESULTADO FINAL ==========
+            print(f"{'='*80}")
             if errores:
-                print('Errores encontrados en la estructura:')
-                for error in errores:
-                    print(f'   - {error}')
+                print(f'VALIDACION FALLIDA - {len(errores)} errores:')
+                for i, error in enumerate(errores, 1):
+                    print(f'  {i}. {error}')
                 return False
             else:
-                print('Estructura del payload es correcta')
+                print(f'VALIDACION EXITOSA')
+                print(f'  Attachments: {len(attachments)} | Imagenes: {len(binary_data)} | Historial: {len(json_data.get("email_history", []))}')
                 return True
                 
         except Exception as e:
-            print(f'Error validando estructura: {str(e)}')
+            print(f'ERROR CRITICO: {str(e)}')
+            import traceback
+            print(traceback.format_exc())
             return False
     
     def send_to_destination_lambda(self, email_data, target_lambda_url):
         """
         Envía el email procesado a la función Lambda de destino.
         """
-        print('Preparando envío a lambda destino...')
+        print(f"\n{'='*80}")
+        print('ENVIANDO A LAMBDA DESTINO')
+        print(f"{'='*80}")
 
         # Validar estructura
         if not self.validate_payload_structure(email_data):
@@ -337,11 +450,14 @@ class EmailProcessing:
         # Enviar al lambda destino
         try:
             print(f'Enviando a: {target_lambda_url}')
+
+            # Verificar que el texto esté limpio antes de enviar
+            text_preview = email_data['json']['text'][:600]
+            print(f"Text preview a enviar: {text_preview}...")
             
             # Asegurar que el JSON esté bien formateado
-            import json
             json_string = json.dumps(email_data, ensure_ascii = False)
-            print(f"JSON string a enviar: {json_string[:500]}...") 
+            print(f"JSON string a enviar: {json_string[:700]}...") 
             
             # Verificar que el JSON sea válido
             try:

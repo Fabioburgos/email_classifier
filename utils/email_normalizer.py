@@ -9,10 +9,78 @@ class EmailBodyNormalizer:
     """
     Normalizador de cuerpos de correo para estandarizar el texto
     y mejorar la clasificación automática.
+    VERSIÓN MEJORADA: Elimina firmas empresariales y disclaimers.
     """
     
     def __init__(self):
-        # Patrones de ruido común en emails
+        # ===== PATRONES PARA ELIMINAR FIRMAS Y DISCLAIMERS =====
+        self.signature_patterns = [
+            # Disclaimers legales comunes (CRÍTICO - AGREGAR PRIMERO)
+            r'DISCLAIMER\s*/\s*AVISO\s+LEGAL:.*',
+            r'DISCLAIMER:.*',
+            r'AVISO\s+LEGAL:.*',
+            r'CONFIDENCIALIDAD:.*',
+            r'(?:Este mensaje|Esta comunicación|This message|This email).*?(?:confidencial|privilegiada|privada).*',
+            
+            # Avisos de confidencialidad largos (GBM, SIMAN, etc)
+            r'La información contenida en este mensaje.*',
+            r'Si usted no es el destinatario.*',
+            r'Si responde a este mensaje.*',
+            
+            # Patrones generales de confidencialidad
+            r'(?:Este correo|Este email|This email).*?(?:confidencial|privilegiada|confidentiality).*',
+            
+            # NUEVO: Bloque de firma completo después de despedida
+            # Captura desde "Muchas gracias/Saludos/Atentamente" hasta el final
+            r'(?:Muchas gracias|Gracias|Saludos|Atentamente|Cordialmente|Regards|Best regards).*',
+            
+            # NUEVO: Nombre + Cargo + Empresa (formato típico de firma)
+            r'(?:^|\n)[A-ZÁÉÍÓÚÑ][a-záéíóúñ]+(?:\s+[A-ZÁÉÍÓÚÑ][a-záéíóúñ]+)+\s*\n\s*(?:Director|Directora|Gerente|Coordinador|Coordinadora|Jefe|Jefa|Analista|Ingeniero|Ingeniera|Licenciado|Licenciada).*',
+            
+            # Información de contacto con emojis
+            r'[📧📱🏢🌐💼]\s*[\w\s\:\@\.\-\+\(\)\/]+',
+            
+            # Información de contacto estructurada
+            r'T\.\s*[\d\-\+\(\)]+',
+            r'Tel[:\.]?\s*[\d\-\+\(\)]+',
+            r'Cel[:\.]?\s*[\d\-\+\(\)]+',
+            r'(?:Email|E-mail|Correo)[:\s]+[\w\.\-]+@[\w\.\-]+',
+            r'(?:Teléfono|Telefono|Phone)[:\s]*[\d\-\+\(\)]+',
+            r'(?:Teléfono|Telefono|Phone)[:\s]*[\d\-\+\(\)]+',
+            r'(?:Móvil|Movil|Mobile|Cel)[:\s]*[\d\-\+\(\)]+',
+            
+            # NUEVO: Separadores visuales (más agresivo)
+            r'[─━═_\-]{3,}',
+            
+            # NUEVO: Emojis de redes sociales y slogans
+            r'[🤝💚📱🌐💼🚀🌱].*',
+            
+            # Avisos de "no imprimir" / ecológicos
+            r'(?:Antes de imprimir|Before printing).*',
+            r'(?:Piense|Think).*?(?:medio ambiente|environment|planeta|planet).*',
+            
+            # Firmas con redes sociales
+            r'(?:Síguenos|Siguenos|Follow us|Encuéntranos).*',
+            r'(?:Facebook|Twitter|LinkedIn|Instagram|@\w+).*',
+            
+            # NUEVO: URLs de sitios web
+            r'(?:www\.|https?://)\S+',
+            
+            # Firmas con nombres de empresas comunes
+            r'(?:GBM|Siman|Almacenes Siman).*?(?:todos los derechos|all rights|reserved).*',
+            
+            # Avisos de virus/seguridad
+            r'(?:Este mensaje ha sido|This message has been).*?(?:escaneado|scanned).*?(?:virus|malware).*',
+            
+            # Política de privacidad
+            r'(?:Política de privacidad|Privacy policy).*',
+            
+            # "Enviado desde" (móvil)
+            r'Enviado\s+desde\s+(?:mi|my).*?(?:iPhone|iPad|Android|BlackBerry|Samsung).*',
+            r'Sent\s+from\s+(?:my|my).*?(?:iPhone|iPad|Android|BlackBerry|Samsung).*',
+        ]
+        
+        # Patrones de ruido común en emails (MANTENER LOS EXISTENTES)
         self.noise_patterns = [
             r'Se comparte cuerpo del correo del usuario:.*?Nota:',
             r'Nota: se adjunta correo donde se brinde más información.*',
@@ -34,7 +102,7 @@ class EmailBodyNormalizer:
             r'Se adjunt[ao].*?formulario',
         ]
         
-        # Patrones para extraer información estructurada
+        # Patrones para extraer información estructurada (MANTENER)
         self.structured_patterns = {
             'usuario': r'[Uu]suario:?\s*(\w+)',
             'nombre': r'[Nn]ombre:?\s*([A-Za-z\s]+)',
@@ -54,7 +122,7 @@ class EmailBodyNormalizer:
             'tarjeta': r'tarjeta',
         }
         
-        # Stopwords específicas del dominio
+        # Stopwords específicas del dominio (MANTENER)
         self.domain_stopwords = {
             'siman', 'almacenes', 'costa', 'rica', 'salvador', 'guatemala',
             'estimados', 'saludos', 'gracias', 'favor', 'apoyo', 'ayuda',
@@ -62,6 +130,72 @@ class EmailBodyNormalizer:
             'buen', 'dia', 'buenas', 'tardes', 'buenos', 'dias',
             'nota', 'informacion', 'detalle', 'orden', 'atentos'
         }
+
+    def remove_signatures_and_disclaimers(self, text: str) -> str:
+        """
+        Elimina firmas empresariales y disclaimers del texto.
+        NUEVA FUNCIÓN - CRÍTICA para limpieza.
+        VERSIÓN MEJORADA: Más agresiva con firmas.
+        """
+        cleaned_text = text
+        
+        print(f"=== LIMPIEZA DE FIRMAS Y DISCLAIMERS ===")
+        print(f"Texto original length: {len(text)}")
+        
+        # PASO 1: Detectar punto de corte de despedida
+        # Buscar palabras clave de despedida para cortar TODO lo que viene después
+        despedida_patterns = [
+            r'Muchas gracias por su apoyo',
+            r'Gracias por su ayuda',
+            r'Saludos cordiales',
+            r'Atentamente',
+            r'Cordialmente',
+            r'Quedo atento',
+            r'Quedamos atentos',
+        ]
+        
+        earliest_cutoff = len(cleaned_text)
+        for pattern in despedida_patterns:
+            match = re.search(pattern, cleaned_text, re.IGNORECASE)
+            if match and match.start() < earliest_cutoff:
+                earliest_cutoff = match.start()
+                print(f"Punto de corte encontrado en: {pattern} (posición {match.start()})")
+        
+        # Si encontramos despedida, cortar desde ahí
+        if earliest_cutoff < len(cleaned_text):
+            cleaned_text = cleaned_text[:earliest_cutoff].strip()
+            print(f"Texto cortado desde despedida: {len(cleaned_text)} caracteres")
+        
+        # PASO 2: Aplicar patrones de firma uno por uno
+        for i, pattern in enumerate(self.signature_patterns):
+            try:
+                before_length = len(cleaned_text)
+                matches = list(re.finditer(pattern, cleaned_text, flags=re.IGNORECASE | re.DOTALL | re.MULTILINE))
+                
+                if matches:
+                    for match in matches:
+                        removed_text = match.group(0)
+                        if len(removed_text) > 20:  # Solo loggear si es significativo
+                            preview = removed_text[:80].replace('\n', ' ')
+                            print(f"Patrón {i+1} eliminó: '{preview}...'")
+                
+                cleaned_text = re.sub(pattern, '', cleaned_text, flags=re.IGNORECASE | re.DOTALL | re.MULTILINE)
+                
+                after_length = len(cleaned_text)
+                if before_length != after_length:
+                    print(f"  Reducción: {before_length} -> {after_length} caracteres")
+                    
+            except Exception as e:
+                print(f"Error en patrón {i+1}: {e}")
+                continue
+        
+        # PASO 3: Limpiar espacios múltiples resultantes
+        cleaned_text = re.sub(r'\s+', ' ', cleaned_text)
+        cleaned_text = cleaned_text.strip()
+        
+        print(f"Texto después de limpiar firmas length: {len(cleaned_text)}")
+        
+        return cleaned_text
 
     def remove_noise(self, text: str) -> str:
         """Elimina patrones de ruido comunes en los emails."""
@@ -156,30 +290,64 @@ class EmailBodyNormalizer:
     def normalize_email_body(self, text: str) -> Dict[str, any]:
         """
         Normaliza completamente el cuerpo del correo.
-        Retorna tanto el texto normalizado como características estructuradas.
+        VERSIÓN MEJORADA: Primero elimina firmas, luego normaliza.
         """
-        # Paso 1: Limpieza básica
-        normalized_text = self.remove_noise(text)
+        print(f"\n{'='*80}")
+        print("INICIANDO NORMALIZACIÓN COMPLETA")
+        print(f"{'='*80}")
+        
+        # PASO 1: Eliminar firmas y disclaimers (NUEVO - PRIMERO)
+        print("\n>>> PASO 1: Eliminando firmas y disclaimers...")
+        text_sin_firmas = self.remove_signatures_and_disclaimers(text)
+        print(f"Resultado: {len(text)} -> {len(text_sin_firmas)} caracteres")
+        
+        # PASO 2: Limpieza básica de ruido
+        print("\n>>> PASO 2: Limpiando ruido...")
+        normalized_text = self.remove_noise(text_sin_firmas)
+        
+        # PASO 3: Normalizar unicode
+        print("\n>>> PASO 3: Normalizando unicode...")
         normalized_text = self.normalize_unicode(normalized_text)
+        
+        # PASO 4: Estandarizar espacios
+        print("\n>>> PASO 4: Estandarizando espacios...")
         normalized_text = self.standardize_whitespace(normalized_text)
         
-        # Paso 2: Extracción de características
+        # PASO 5: Extracción de características (del texto original)
+        print("\n>>> PASO 5: Extrayendo características...")
         features = self.create_normalized_features(text)
         
-        # Paso 3: Crear resumen estructurado
+        # PASO 6: Crear resumen estructurado
         entities = self.extract_entities(text)
         actions = self.extract_key_actions(text)
         
-        # Paso 4: Generar texto normalizado final
+        # PASO 7: Generar texto normalizado final (contenido esencial)
+        print("\n>>> PASO 7: Extrayendo contenido esencial...")
         essential_text = self.extract_essential_content(normalized_text)
+        
+        print(f"\n{'='*80}")
+        print("NORMALIZACIÓN COMPLETADA")
+        print(f"{'='*80}")
+        print(f"Texto original: {len(text)} caracteres")
+        print(f"Texto sin firmas: {len(text_sin_firmas)} caracteres")
+        print(f"Texto final: {len(essential_text)} caracteres")
+        print(f"Reducción total: {len(text) - len(essential_text)} caracteres ({((len(text) - len(essential_text)) / len(text) * 100):.1f}%)")
+        print(f"\nTexto final limpio:\n{essential_text}\n")
         
         return {
             'texto_normalizado': essential_text,
             'texto_limpio': normalized_text,
+            'texto_sin_firmas': text_sin_firmas,  # NUEVO
             'acciones': actions,
             'entidades': entities,
             'caracteristicas': features,
-            'texto_original': text
+            'texto_original': text,
+            'estadisticas': {
+                'longitud_original': len(text),
+                'longitud_sin_firmas': len(text_sin_firmas),
+                'longitud_final': len(essential_text),
+                'reduccion_porcentaje': ((len(text) - len(essential_text)) / len(text) * 100) if len(text) > 0 else 0
+            }
         }
 
     def extract_essential_content(self, text: str) -> str:
