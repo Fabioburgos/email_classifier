@@ -1,11 +1,23 @@
 # src/modules/folder_manager.py -> 'Gestión de carpetas'
 
+import time
 import requests
 from .graph_client import GraphClient
 
 class FolderManager:
+    # CACHÉ DE CLASE - Persiste durante toda la ejecución Lambda
+    _folders_cache = None
+    _cache_timestamp = None
+    _cache_ttl = 300  # 5 minutos
+
     def __init__(self):
         self.graph_client = GraphClient()
+
+    def clear_cache(self):
+        """Limpia el caché manualmente si es necesario"""
+        FolderManager._folders_cache = None
+        FolderManager._cache_timestamp = None
+        print('Caché de carpetas limpiado')
     
     def create_folder(self, nombre_carpeta):
         """
@@ -18,10 +30,15 @@ class FolderManager:
                 "displayName": nombre_carpeta
             }
 
-            result = self.graph_client.make_graph_request(f'/users/{self.graph_client.target_user_email}/mailFolders', method = 'POST', data = folder_data)
+            result = self.graph_client.make_graph_request(
+                f'/users/{self.graph_client.target_user_email}/mailFolders',
+                method = 'POST', 
+                data = folder_data
+            )
 
             if result and 'id' in result:
                 print(f'Carpeta "{nombre_carpeta}" creada exitosamente con ID: {result["id"]}')
+                self.clear_cache() # Invalidar caché al crear carpeta
                 return result['id']
             else:
                 print(f'Error creando carpeta "{nombre_carpeta}"')
@@ -31,19 +48,34 @@ class FolderManager:
             print(f'Error creando carpeta "{nombre_carpeta}": {str(e)}')
             return None
     
-    def get_all_folders(self):
+    def get_all_folders(self, force_refresh = False):
         """
-        Obtiene TODAS las carpetas usando paginación si es necesario
+        Obtiene TODAS las carpetas usando paginación y CACHÉ
+
+        Args:
+            force_refresh: Forzar actualización del caché
         """
         try:
+            # verificar caché
+            now = time.time()
+            if (not force_refresh and 
+                FolderManager._folders_cache is not None and 
+                FolderManager._cache_timestamp is not None and 
+                (now - FolderManager._cache_timestamp) < FolderManager._cache_ttl):
+                print(f'Usando caché de carpetas ({len(FolderManager._folders_cache)} carpetas)')
+                return FolderManager._folders_cache
+            
+            print('Obteniendo carpetas desde Graph API (caché expirado o vacío)...')
+
             todas_las_carpetas = []
             url = f'/users/{self.graph_client.target_user_email}/mailFolders'
-            
-            while url:
-                print(f'Consultando: {url}')
+            pages_fetched = 0
+            max_pages = 2  # Límite de seguridad
+
+            while url and pages_fetched < max_pages:
+                print(f'Consultando página {pages_fetched + 1}: {url[:100]}...')
                 
                 if url.startswith('http'):
-                    # Es una URL completa de paginación
                     headers = self.graph_client._get_auth_headers()
                     response = requests.get(url, headers = headers, timeout = 10)
 
@@ -61,18 +93,28 @@ class FolderManager:
                     
                 carpetas_en_esta_pagina = folders_data['value']
                 todas_las_carpetas.extend(carpetas_en_esta_pagina)
-                print(f'Carpetas obtenidas en esta página: {len(carpetas_en_esta_pagina)}')
+                pages_fetched += 1
+                
+                print(f'Carpetas obtenidas en esta página: {pages_fetched}: {len(carpetas_en_esta_pagina)}')
                 
                 # Verificar si hay siguiente página
                 url = folders_data.get('@odata.nextLink', None)
-                if url:
-                    print('Hay más páginas, continuando...')
             
-            print(f'Total de carpetas obtenidas: {len(todas_las_carpetas)}')
+            print(f'Total de carpetas obtenidas: {len(todas_las_carpetas)} (en {pages_fetched} páginas)')
+            
+            # Guardar en caché
+            FolderManager._folders_cache = todas_las_carpetas
+            FolderManager._cache_timestamp = now
+
             return todas_las_carpetas
             
         except Exception as e:
             print(f'Error obteniendo todas las carpetas: {str(e)}')
+
+            # Si hay error, retornar caché viejo si existe
+            if FolderManager._folders_cache:
+                print('Usando caché viejo por error en API')
+                return FolderManager._folders_cache
             return []
     
     def find_folder_by_name(self, nombre_carpeta):
@@ -111,10 +153,15 @@ class FolderManager:
                 "displayName": nombre_carpeta
             }
             
-            result = self.graph_client.make_graph_request(f'/users/{self.graph_client.target_user_email}/mailFolders', method = 'POST', data = folder_data)
+            result = self.graph_client.make_graph_request(
+                f'/users/{self.graph_client.target_user_email}/mailFolders', 
+                method = 'POST', 
+                data = folder_data
+            )
             
             if result and 'id' in result:
                 print(f'Carpeta "{nombre_carpeta}" creada exitosamente con ID: {result["id"]}')
+                self.clear_cache() 
                 return result['id']
             else:
                 print(f'Error creando carpeta "{nombre_carpeta}"')
@@ -140,7 +187,7 @@ class FolderManager:
         # Carpetas requeridas
         carpetas_requeridas = ['alta/baja', 'no clasificables', 'no autorizados']
 
-        # Obtener todas las carpetas con paginación
+        # Obtener todas las carpetas con caché
         todas_las_carpetas = self.get_all_folders()
         
         if not todas_las_carpetas:
@@ -156,30 +203,17 @@ class FolderManager:
             folder_name_lower = folder_name_original.lower().strip()
             folder_id = folder.get('id', '')
             
-            # DEBUG: Logging detallado para cualquier carpeta con "clasificables"
-            if 'clasificables' in folder_name_lower:
-                print(f'DEBUG - Carpeta encontrada con "clasificables":')
-                print(f'Original: "{folder_name_original}"')
-                print(f'Lower+Strip: "{folder_name_lower}"')
-                print(f'ID: {folder_id}')
-                print(f'Longitud: {len(folder_name_original)} caracteres')
-                print(f'Bytes: {folder_name_original.encode("utf-8")}')
-            
             carpetas_existentes[folder_name_lower] = folder_id
             nombres_originales[folder_name_lower] = folder_name_original
         
         print(f'Total de carpetas encontradas: {len(todas_las_carpetas)}')
-        print(f'Nombres de carpetas: {list(nombres_originales.values())}')
         
         # Verificar y crear carpetas faltantes
         folders = {}
         for carpeta_requerida in carpetas_requeridas:
             carpeta_lower = carpeta_requerida.lower().strip()
             
-            # DEBUG: Logging para cada carpeta requerida
             print(f'Procesando carpeta requerida: "{carpeta_requerida}"')
-            print(f'Búsqueda como: "{carpeta_lower}"')
-            print(f'¿Existe?: {carpeta_lower in carpetas_existentes}')
             
             if carpeta_lower in carpetas_existentes:
                 folders[carpeta_lower] = carpetas_existentes[carpeta_lower]
@@ -188,7 +222,7 @@ class FolderManager:
             else:
                 print(f'Carpeta "{carpeta_requerida}" no encontrada en la lista, intentando crear...')
                 
-                # ANTES de crear, hacer una búsqueda específica por si existe con nombre diferente
+                # Búsqueda específica por si existe con nombre diferente
                 folder_id_existente = self.find_folder_by_name(carpeta_requerida)
                 
                 if folder_id_existente:
@@ -214,7 +248,7 @@ class FolderManager:
         print('=== INICIANDO OBTENCIÓN/CREACIÓN DE CARPETA HIL ===')
         
         try:
-            # Obtener todas las carpetas
+            # Obtener todas las carpetas con caché
             todas_las_carpetas = self.get_all_folders()
             
             if not todas_las_carpetas:
@@ -229,9 +263,7 @@ class FolderManager:
                 folder_name_original = folder.get('displayName', '')
                 folder_name_lower = folder_name_original.lower().strip()
                 folder_id = folder.get('id', '')
-                
-                print(f'Evaluando carpeta: "{folder_name_original}" (lower: "{folder_name_lower}")')
-                
+                                
                 # Búsqueda más flexible para HIL
                 if (folder_name_lower == 'hil' or 
                     folder_name_lower == 'hil ' or 
@@ -243,9 +275,10 @@ class FolderManager:
                     break
             
             if hil_folder_id:
-                # Validar que el ID es válido consultando la carpeta
                 print(f'Validando carpeta HIL con ID: {hil_folder_id}')
-                folder_info = self.graph_client.make_graph_request(f'/users/{self.graph_client.target_user_email}/mailFolders/{hil_folder_id}')
+                folder_info = self.graph_client.make_graph_request(
+                    f'/users/{self.graph_client.target_user_email}/mailFolders/{hil_folder_id}'
+                )
                 if folder_info:
                     print(f'Carpeta HIL validada: "{folder_info.get("displayName", "")}"')
                     return hil_folder_id
@@ -254,7 +287,6 @@ class FolderManager:
                     hil_folder_id = None
             
             if not hil_folder_id:
-                # Si no existe, crearla
                 print('Carpeta HIL no encontrada, creando nueva...')
                 hil_folder_id = self.create_hil_folder_with_validation()
                 
@@ -289,11 +321,9 @@ class FolderManager:
             
             url = f'https://graph.microsoft.com/v1.0/users/{self.graph_client.target_user_email}/mailFolders'
             
-            import requests
             response = requests.post(url, headers = headers, json = folder_data, timeout = 15)
             
             print(f'Response status: {response.status_code}')
-            print(f'Response text: {response.text}')
             
             if response.status_code in [200, 201]:
                 result = response.json()
@@ -306,10 +336,8 @@ class FolderManager:
                     return None
                     
             elif response.status_code == 409:
-                # La carpeta ya existe, intentar encontrarla
                 print('Carpeta HIL ya existe (409), buscando...')
-                return self.search_hil_folder_exhaustively()
-                
+                return self.search_hil_folder_exhaustively()       
             else:
                 print(f'Error creando carpeta HIL: {response.status_code} - {response.text}')
                 return None
@@ -338,8 +366,8 @@ class FolderManager:
             except Exception as e:
                 print(f'Filtro falló: {str(e)}')
             
-            # Método 2: Búsqueda manual en todas las carpetas
-            todas_las_carpetas = self.get_all_folders()
+            # Método 2: Búsqueda manual en caché
+            todas_las_carpetas = self.get_all_folders(force_refresh = True)
             if todas_las_carpetas:
                 for folder in todas_las_carpetas:
                     name = folder.get('displayName', '').strip()
@@ -363,10 +391,19 @@ class FolderManager:
             if not folder_id:
                 return 'UNKNOWN'
             
-            print(f'Obteniendo nombre de carpeta para ID: {folder_id}')
-            
-            # Consultar directamente la carpeta por ID
-            folder_data = self.graph_client.make_graph_request(f'/users/{self.graph_client.target_user_email}/mailFolders/{folder_id}')
+            # BUSCAR EN CACHÉ PRIMERO
+            todas_las_carpetas = self.get_all_folders()
+            for folder in todas_las_carpetas:
+                if folder.get('id') == folder_id:
+                    folder_name = folder.get('displayName', '').strip()
+                    print(f'Nombre de carpeta desde caché: "{folder_name}"')
+                    return folder_name
+                
+            # Si no está en caché, consultar directamente
+            print(f'Carpeta no en caché, consultando API: {folder_id}')
+            folder_data = self.graph_client.make_graph_request(
+                f'/users/{self.graph_client.target_user_email}/mailFolders/{folder_id}'
+            )
 
             if folder_data and 'displayName' in folder_data:
                 folder_name = folder_data['displayName'].strip()
@@ -383,7 +420,7 @@ class FolderManager:
     def get_folders_for_search(self):
         """
         Obtiene las carpetas donde es más probable encontrar el mensaje
-        Prioriza las carpetas objetivo del sistema
+        Prioriza carpetas y limita búsqueda
         """
         try:
             carpetas_busqueda = []
@@ -392,18 +429,19 @@ class FolderManager:
             print('Obteniendo carpetas objetivo para búsqueda...')
             folders = self.get_or_create_target_folders()
             
+            # PRIORIDAD ALTA: Carpetas más probables
             carpetas_objetivo = [
-                ('no clasificables', 'no clasificables'),
-                ('alta/baja', 'alta/baja'),
-                ('no autorizados', 'no autorizados')
+                ('no clasificables', 'no clasificables', 'high'),  # 80% de casos
+                ('alta/baja', 'alta/baja', 'high'),
+                ('no autorizados', 'no autorizados', 'medium')
             ]
             
-            for key, display_name in carpetas_objetivo:
+            for key, display_name, priority in carpetas_objetivo:
                 if key in folders:
                     carpetas_busqueda.append({
                         'id': folders[key],
                         'name': display_name,
-                        'priority': 'high'
+                        'priority': priority
                     })
             
             # 2. Buscar carpeta "Incidentes" (prioridad alta)
@@ -414,7 +452,6 @@ class FolderManager:
                     folder_name = folder.get('displayName', '').strip()
                     folder_name_lower = folder_name.lower()
                     
-                    # Buscar "Incidentes" de manera flexible
                     if ('incidente' in folder_name_lower or 
                         folder_name_lower == 'incidentes' or
                         folder_name_lower == 'incident'):
@@ -424,28 +461,35 @@ class FolderManager:
                             'name': folder_name,
                             'priority': 'high'
                         })
-                        print(f'Carpeta "Incidentes" encontrada: {folder_name} (ID: {folder.get("id")})')
+                        print(f'Carpeta "Incidentes" encontrada: {folder_name}')
                         break
             except Exception as e:
                 print(f'Error buscando carpeta Incidentes: {str(e)}')
             
-            # 3. Obtener carpetas comunes (inbox, sent, etc.)
-            carpetas_comunes = ['inbox', 'sentitems', 'deleteditems', 'drafts']
+            # 3. Obtener carpetas comunes (prioridad baja)
+            carpetas_comunes = [
+                ('inbox', 'low'),
+                ('sentitems', 'low'),
+                ('deleteditems', 'low')
+            ]
             
-            for carpeta_comun in carpetas_comunes:
+            for carpeta_comun, priority in carpetas_comunes:
                 try:
-                    folder_data = self.graph_client.make_graph_request(f'/users/{self.graph_client.target_user_email}/mailFolders/{carpeta_comun}')
+                    folder_data = self.graph_client.make_graph_request(
+                        f'/users/{self.graph_client.target_user_email}/mailFolders/{carpeta_comun}'
+                    )
                     if folder_data and folder_data.get('id'):
                         carpetas_busqueda.append({
                             'id': folder_data['id'],
                             'name': folder_data.get('displayName', carpeta_comun),
-                            'priority': 'medium'
+                            'priority': priority
                         })
                 except:
                     continue
             
-            # 4. Ordenar por prioridad (high primero)
-            carpetas_busqueda.sort(key = lambda x: 0 if x['priority'] == 'high' else 1)
+            # 4. Ordenar por prioridad
+            priority_order = {'high': 0, 'medium': 1, 'low': 2}
+            carpetas_busqueda.sort(key=lambda x: priority_order.get(x['priority'], 3))
             
             print(f'Carpetas para búsqueda: {len(carpetas_busqueda)}')
             for carpeta in carpetas_busqueda:

@@ -55,7 +55,8 @@ class GraphClient:
         token = self._get_access_token()
         return {
             "Authorization": f"Bearer {token}",
-            "Content-Type": "application/json"
+            "Content-Type": "application/json",
+            "Prefer": 'IdType="ImmutableId"'
         }
     
     def make_graph_request(self, endpoint, method = 'GET', data = None):

@@ -30,9 +30,12 @@ class EmailBodyNormalizer:
             # Patrones generales de confidencialidad
             r'(?:Este correo|Este email|This email).*?(?:confidencial|privilegiada|confidentiality).*',
             
-            # NUEVO: Bloque de firma completo después de despedida
+            # --- MODIFICADO ---
+            # Patrón 10: Bloque de firma completo después de despedida
             # Captura desde "Muchas gracias/Saludos/Atentamente" hasta el final
-            r'(?:Muchas gracias|Gracias|Saludos|Atentamente|Cordialmente|Regards|Best regards).*',
+            # Se añade ^ para anclar al inicio de la línea (requiere flag MULTILINE)
+            # para evitar que borre "Gracias por la ayuda..." si está en medio del texto.
+            r'^(?:Muchas gracias|Gracias|Saludos|Atentamente|Cordialmente|Regards|Best regards)[\.,]?.*',
             
             # NUEVO: Nombre + Cargo + Empresa (formato típico de firma)
             r'(?:^|\n)[A-ZÁÉÍÓÚÑ][a-záéíóúñ]+(?:\s+[A-ZÁÉÍÓÚÑ][a-záéíóúñ]+)+\s*\n\s*(?:Director|Directora|Gerente|Coordinador|Coordinadora|Jefe|Jefa|Analista|Ingeniero|Ingeniera|Licenciado|Licenciada).*',
@@ -52,8 +55,11 @@ class EmailBodyNormalizer:
             # NUEVO: Separadores visuales (más agresivo)
             r'[─━═_\-]{3,}',
             
-            # NUEVO: Emojis de redes sociales y slogans
-            r'[🤝💚📱🌐💼🚀🌱].*',
+            # --- MODIFICADO ---
+            # Patrón 21: Emojis de redes sociales y slogans
+            # Se añade ^ para anclar al inicio de la línea.
+            # Evita que un emoji 🚀 en medio del cuerpo borre todo el email.
+            r'^[🤝💚📱🌐💼🚀🌱].*',
             
             # Avisos de "no imprimir" / ecológicos
             r'(?:Antes de imprimir|Before printing).*',
@@ -61,7 +67,11 @@ class EmailBodyNormalizer:
             
             # Firmas con redes sociales
             r'(?:Síguenos|Siguenos|Follow us|Encuéntranos).*',
-            r'(?:Facebook|Twitter|LinkedIn|Instagram|@\w+).*',
+            
+            # --- CORREGIDO: EL PATRÓN CULPABLE (Patrón 25) ---
+            # Se eliminó |@\w+ porque coincidía con @Mesa de Servicio al inicio
+            # del cuerpo del correo y borraba todo el contenido.
+            r'(?:Facebook|Twitter|LinkedIn|Instagram).*',
             
             # NUEVO: URLs de sitios web
             r'(?:www\.|https?://)\S+',
@@ -79,6 +89,57 @@ class EmailBodyNormalizer:
             r'Enviado\s+desde\s+(?:mi|my).*?(?:iPhone|iPad|Android|BlackBerry|Samsung).*',
             r'Sent\s+from\s+(?:my|my).*?(?:iPhone|iPad|Android|BlackBerry|Samsung).*',
         ]
+        
+        # Patrones de ruido común en emails (MANTENER LOS EXISTENTES)
+        self.noise_patterns = [
+            r'Se comparte cuerpo del correo del usuario:.*?Nota:',
+            r'Nota: se adjunta correo donde se brinde más información.*',
+            r'Se adjunta correo con más detalle',
+            r'Se adjunta cuerpo de correo:',
+            r'INFORMACIÓN DEL USUARIO\..*?PASS: \*+',
+            r'Nombre completo.*?País.*?Usuarios VPN.*?(\w+\s+\w+.*?\w+\.\w+.*?)*',
+            r'Saludos,?\s*Gracias\.?',
+            r'Quedamos atentos.*?Saludos cordiales\.',
+            r'En espera de sus comentarios\.\s*Gracias',
+            r'Quedo a la orden\s*Saludos',
+            r'Contact Center - Almacenes Siman',
+            r'T\. \d{4}-\d{4}',
+            r'Sinceramente,',
+            r'Buenos días,?|Buenas tardes,?|Buen día,?',
+            r'Estimados:?',
+            r'@\w+\s+\w+\s+\w+', # Este patrón SÍ eliminará "@Mesa de Servicio" en el PASO 2 (ruido)
+            r'Adjunto.*?formulario',
+            r'Se adjunt[ao].*?formulario',
+        ]
+        
+        # Patrones para extraer información estructurada (MANTENER)
+        self.structured_patterns = {
+            'usuario': r'[Uu]suario:?\s*(\w+)',
+            'nombre': r'[Nn]ombre:?\s*([A-Za-z\s]+)',
+            'dui': r'DUI:?\s*(\d{8}-\d)',
+            'telefono': r'[Tt]eléfono:?\s*(\d+)',
+            'correo': r'[Cc]orreo:?\s*(\w+@\w+\.\w+)',
+            'sistema': r'sistema|aplicación|app',
+            'desbloqueo': r'desbloque[ao]',
+            'renovacion': r'renovación|renovar',
+            'creacion': r'creación|crear|nuevo',
+            'baja': r'baja|dar de baja|desactivar',
+            'cambio': r'cambio|modificar|actualizar',
+            'acceso': r'acceso|acceder|autorización',
+            'vpn': r'VPN',
+            'licencia': r'licencia',
+            'contraseña': r'contraseña|password|clave',
+            'tarjeta': r'tarjeta',
+        }
+        
+        # Stopwords específicas del dominio (MANTENER)
+        self.domain_stopwords = {
+            'siman', 'almacenes', 'costa', 'rica', 'salvador', 'guatemala',
+            'estimados', 'saludos', 'gracias', 'favor', 'apoyo', 'ayuda',
+            'correo', 'formulario', 'adjunto', 'comparto', 'solicito',
+            'buen', 'dia', 'buenas', 'tardes', 'buenos', 'dias',
+            'nota', 'informacion', 'detalle', 'orden', 'atentos'
+        }
         
         # Patrones de ruido común en emails (MANTENER LOS EXISTENTES)
         self.noise_patterns = [

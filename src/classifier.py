@@ -55,12 +55,20 @@ def build_prompt(email_body: str, normalized_data: dict = None) -> str:
     • ALTA/BAJA
     • NO CLASIFICABLE
 
-    **REGLAS DE CLASIFICACIÓN:**
+    **REGLAS DE CLASIFICACIÓN ESTRICTAS:**
     1. Lee todo el contenido del correo cuidadosamente
-    2. Identifica si hay una solicitud ESPECÍFICA y CLARA de acción técnica/administrativa
-    3. ALTA/BAJA solo si hay una solicitud concreta y procesable
-    4. NO CLASIFICABLE si el correo es ambiguo, informativo, o no tiene solicitud clara
-    5. CRITERIO BALANCEADO: Debe haber una solicitud evidente para ser ALTA/BAJA"""
+    2. ALTA/BAJA REQUIERE **TODA** esta información:
+       - Solicitud ESPECÍFICA de acción técnica/administrativa
+       - Información COMPLETA para ejecutar (usuario/sistema/contexto)
+       - Acción CONCRETA y PROCESABLE sin necesidad de más información
+    3. NO CLASIFICABLE si falta CUALQUIERA de estos elementos:
+       - El correo es ambiguo o incompleto
+       - Es solo una pregunta/consulta sin solicitud de acción
+       - Es informativo/notificación
+       - Falta contexto crítico para ejecutar la acción
+       - Solo dice "ayuda", "apoyo", "revisar" sin especificar QUÉ hacer exactamente
+    4. CRITERIO CONSERVADOR: Ante la duda, clasifica como NO CLASIFICABLE
+    5. Las palabras "solicito", "apoyo", "ayuda" NO son suficientes por sí solas para ser ALTA/BAJA"""
 
     # 3. DEFINICIONES DETALLADAS
     definitions = """
@@ -101,13 +109,21 @@ def build_prompt(email_body: str, normalized_data: dict = None) -> str:
 
     **NO CLASIFICABLE** - Usar cuando:
     • El correo es ambiguo o confuso SIN solicitud clara
-    • No hay suficiente información para determinar QUÉ acción se solicita
+    • FALTA información CRÍTICA para ejecutar la acción:
+      - No especifica usuario/empleado afectado
+      - No indica sistema/aplicación donde realizar la acción
+      - No proporciona números de referencia (pedido, ticket, transacción)
+      - No aclara contexto suficiente para proceder sin preguntar
+    • Es solo una PREGUNTA o CONSULTA ("¿Podrían...?", "¿Alguien sabe...?")
     • El correo es puramente informativo (reportes, notificaciones, actualizaciones)
-    • El contenido no relaciona con solicitudes técnicas o administrativas
+    • Solicitudes VAGAS: "ayuda con algo", "apoyo con un tema", "revisar X"
+    • Las palabras "solicito", "apoyo", "ayuda" aparecen SOLAS sin contexto específico
     • Mensajes de saludo, felicitaciones, o comunicación general
-    • Correos que solo preguntan por información sin solicitar acción
     • Notificaciones automáticas del sistema
-    • Correos con contenido corrupto o incoherente"""
+    • Correos con contenido corrupto o incoherente
+
+    **IMPORTANTE:** Si al leer el correo te preguntas "¿Pero para quién?", "¿En qué sistema?",
+    "¿Qué cambio específicamente?" → es NO CLASIFICABLE porque falta información"""
 
     # 4. PALABRAS CLAVE ESPECÍFICAS
     keywords = """
@@ -146,53 +162,107 @@ def build_prompt(email_body: str, normalized_data: dict = None) -> str:
 
     # 5. EJEMPLOS DE CLASIFICACIÓN
     examples_section = "\n**EJEMPLOS DE CLASIFICACIÓN:**\n"
-    
-    # Ejemplos del archivo original
-    for i, example in enumerate(EXAMPLES[:15], 1):
+
+    # Ejemplos del archivo original (solo primeros 10 para hacer espacio a NO CLASIFICABLE)
+    for i, example in enumerate(EXAMPLES[:10], 1):
         examples_section += f"\nEjemplo {i}:\n"
         examples_section += f"Correo: \"{example['Descripción']}\"\n"
         examples_section += f"Clasificación: {example['Clasificación']}\n"
-    
-    # Ejemplos adicionales basados en los casos problemáticos
-    additional_examples = [
+
+    # Ejemplos adicionales de ALTA/BAJA (casos claros con contexto completo)
+    additional_alta_baja_examples = [
         {
-            'Descripción': "Solicito tu apoyo modificando el estado de estos pedidos que han quedado atrapados, ya se encuentran ubicados",
-            'Clasificación': 'ALTA/BAJA'
+            'Descripción': "Solicito tu apoyo modificando el estado de estos pedidos que han quedado atrapados: #12345, #12346. Ya se encuentran ubicados en bodega.",
+            'Clasificación': 'ALTA/BAJA',
+            'Razón': 'SOLICITUD ESPECÍFICA con números de pedido y contexto claro'
         },
         {
-            'Descripción': "Cambio de usuario Trainee de la presidencia (AD). Reenvió formulario con corrección para que se le elimine el perfil de navegación",
-            'Clasificación': 'ALTA/BAJA'
+            'Descripción': "Cambio de usuario Trainee de la presidencia (AD): María López. Reenvió formulario con corrección para que se le elimine el perfil de navegación y se le asigne perfil de vendedor.",
+            'Clasificación': 'ALTA/BAJA',
+            'Razón': 'SOLICITUD ESPECÍFICA con usuario identificado y acción clara'
         },
         {
-            'Descripción': "Formulario ABC de los accesos de las computadoras, es solo cambio de licencia Office, cambiar a E5",
-            'Clasificación': 'ALTA/BAJA'
+            'Descripción': "Formulario ABC adjunto para usuario Juan Pérez: cambio de licencia Office de E3 a E5",
+            'Clasificación': 'ALTA/BAJA',
+            'Razón': 'SOLICITUD ESPECÍFICA con usuario y cambio exacto'
         },
         {
-            'Descripción': "EL usuario, requiere el reset del MFA de la cuenta de correo elisa_tobar@siman.com",
-            'Clasificación': 'ALTA/BAJA'
+            'Descripción': "El usuario Carlos Gómez (carlos_gomez@siman.com) requiere reset del MFA de su cuenta de correo",
+            'Clasificación': 'ALTA/BAJA',
+            'Razón': 'SOLICITUD ESPECÍFICA con usuario identificado y acción clara'
         },
         {
-            'Descripción': "Validar Hilos Abortados. Se identificaron los siguientes hilos con estatus started, aborted in process",
-            'Clasificación': 'ALTA/BAJA'
-        },
-        {
-            'Descripción': "búsqueda en oracle de usuario. solicito de su ayuda con el tema de poder solucionar un pequeño inconveniente",
-            'Clasificación': 'ALTA/BAJA'
-        },
-        {
-            'Descripción': "me ayuda liberando pedido ya que se encuentra atrapado en vtex y aun no viaja",
-            'Clasificación': 'ALTA/BAJA'
-        },
-        {
-            'Descripción': "Su apoyo en revisión de reporte automático de excepciones. Llega en blanco.",
-            'Clasificación': 'ALTA/BAJA'
+            'Descripción': "Favor liberar pedido #98765 que se encuentra atrapado en VTEX y aun no viaja. Cliente esperando urgente.",
+            'Clasificación': 'ALTA/BAJA',
+            'Razón': 'SOLICITUD ESPECÍFICA con número de pedido y sistema identificado'
         }
     ]
-    
-    for i, example in enumerate(additional_examples, 16):
-        examples_section += f"\nEjemplo {i}:\n"
+
+    for i, example in enumerate(additional_alta_baja_examples, 11):
+        examples_section += f"\nEjemplo {i} (ALTA/BAJA):\n"
         examples_section += f"Correo: \"{example['Descripción']}\"\n"
         examples_section += f"Clasificación: {example['Clasificación']}\n"
+        examples_section += f"Razón: {example['Razón']}\n"
+
+    # EJEMPLOS DE NO CLASIFICABLE (CRÍTICO - CASOS REALES DE FALSOS POSITIVOS)
+    no_clasificable_examples = [
+        {
+            'Descripción': "Buenos días. Podrían enviar la clave de la VPN a mi o a @Violeta Esmeralda Gaitan Alvarenga. Saludos",
+            'Clasificación': 'NO CLASIFICABLE',
+            'Razón': 'Es una PREGUNTA/CONSULTA, no una solicitud de acción técnica específica'
+        },
+        {
+            'Descripción': "Isaias favor de tu apoyo eliminando de POS el movimiento de Salidas varias y la anulación de salidas varias, este movimiento ha sido realizado por tienda de manera errónea.",
+            'Clasificación': 'NO CLASIFICABLE',
+            'Razón': 'Falta CONTEXTO ESPECÍFICO: no indica QUÉ movimientos exactos, números de transacción, o cómo ejecutar la acción'
+        },
+        {
+            'Descripción': "Buen día estimados. Por este medio solicito su valioso apoyo en poder autorizar e instalar a la computadora asignada los siguientes programas: 1-Network Client, 2-exacqVision, 3-Axis Cam, 4-Auto Cad, 5-Foxit reader. Esto con el fin de poder realizar mis trabajos de la mejor manera.",
+            'Clasificación': 'NO CLASIFICABLE',
+            'Razón': 'Falta INFORMACIÓN CRÍTICA: no especifica usuario, equipo, justificación de negocio, ni autorizaciones. No se puede ejecutar sin más información'
+        },
+        {
+            'Descripción': "Buen día. Solicito de su apoyo con cambio de estado para pedido por favor cliente a la espera de entrega. Quedo atenta. Saludos.",
+            'Clasificación': 'NO CLASIFICABLE',
+            'Razón': 'AMBIGUO: no especifica número de pedido, de qué estado a qué estado, ni en qué sistema'
+        },
+        {
+            'Descripción': "Buen día. Solicitamos de su valioso apoyo en la revisión de los hilos abortados. @Mesa de Servicio favor su ayuda generando ticket a @Roberto Gomez",
+            'Clasificación': 'NO CLASIFICABLE',
+            'Razón': 'SOLICITUD VAGA: pide "revisar" sin especificar acción técnica concreta o qué hacer con los hilos'
+        },
+        {
+            'Descripción': "Hola equipo, les comparto el reporte mensual de ventas. Adjunto el archivo Excel con los detalles. Saludos",
+            'Clasificación': 'NO CLASIFICABLE',
+            'Razón': 'INFORMATIVO: no hay solicitud de acción, solo comparte información'
+        },
+        {
+            'Descripción': "¿Alguien sabe si el sistema de nómina estará disponible esta tarde?",
+            'Clasificación': 'NO CLASIFICABLE',
+            'Razón': 'CONSULTA: solo pregunta información, no solicita acción técnica'
+        },
+        {
+            'Descripción': "Feliz cumpleaños a todo el equipo de TI! Gracias por su excelente trabajo este año.",
+            'Clasificación': 'NO CLASIFICABLE',
+            'Razón': 'COMUNICACIÓN GENERAL: mensaje de cortesía sin solicitud técnica'
+        },
+        {
+            'Descripción': "Favor su apoyo con un tema. Necesito ayuda con algo urgente. Gracias.",
+            'Clasificación': 'NO CLASIFICABLE',
+            'Razón': 'EXTREMADAMENTE AMBIGUO: no especifica qué necesita ni qué acción tomar'
+        },
+        {
+            'Descripción': "Se les informa que el servidor estará en mantenimiento el próximo sábado de 8am a 12pm. Gracias por su comprensión.",
+            'Clasificación': 'NO CLASIFICABLE',
+            'Razón': 'NOTIFICACIÓN: es informativo, no solicita ninguna acción'
+        }
+    ]
+
+    for i, example in enumerate(no_clasificable_examples, 16):
+        examples_section += f"\nEjemplo {i} (NO CLASIFICABLE):\n"
+        examples_section += f"Correo: \"{example['Descripción']}\"\n"
+        examples_section += f"Clasificación: {example['Clasificación']}\n"
+        examples_section += f"Razón: {example['Razón']}\n"
 
     # 6. INFORMACIÓN DE NORMALIZACIÓN
     normalization_section = ""
@@ -241,27 +311,45 @@ def build_prompt(email_body: str, normalized_data: dict = None) -> str:
 
     # 7. CRITERIOS DE DECISIÓN
     decision_criteria = """
-    **CRITERIOS DE DECISIÓN:**
-    
-    **CLASIFICA COMO ALTA/BAJA SI:**
-    • Hay una solicitud ESPECÍFICA y CLARA de acción técnica/administrativa
-    • Se usa lenguaje imperativo: "solicito", "requiere", "necesito", "favor de"
-    • Se menciona modificación, cambio, reset, liberación, revisión CON contexto específico
-    • Se adjunta formulario ABC o documentación técnica
-    • Hay problemas técnicos específicos que requieren solución
-    • Se mencionan usuarios, accesos, permisos, sistemas con solicitud clara
-    • Hay referencias a procesos bloqueados/atrapados que necesitan liberación
-    
+    **CRITERIOS DE DECISIÓN ESTRICTOS:**
+
+    **CLASIFICA COMO ALTA/BAJA SOLO SI CUMPLE **TODOS** ESTOS REQUISITOS:**
+    ✅ Solicitud ESPECÍFICA de acción técnica/administrativa
+    ✅ Se identifica CLARAMENTE qué hacer (crear, eliminar, cambiar, reset, liberar, etc.)
+    ✅ Se proporciona CONTEXTO COMPLETO:
+       - Para usuarios: nombre/correo/identificador del usuario
+       - Para sistemas: nombre del sistema o aplicación
+       - Para cambios: de qué a qué cambiar
+       - Para problemas: número de ticket/pedido/transacción
+    ✅ La acción es EJECUTABLE con la información proporcionada
+    ✅ Hay formulario ABC adjunto O autorización explícita O detalle suficiente
+
+    **EJEMPLOS VÁLIDOS DE ALTA/BAJA:**
+    • "Reset MFA para usuario carlos_gomez@siman.com"
+    • "Liberar pedido #12345 atrapado en VTEX"
+    • "Crear usuario AD: María López, perfil vendedor, adjunto formulario"
+    • "Cambiar licencia Office de E3 a E5 para juan_perez@siman.com"
+
     **CLASIFICA COMO NO CLASIFICABLE SI:**
-    • El correo solo informa sin solicitar acción específica
-    • La solicitud es ambigua o no está clara
-    • Es comunicación general, saludo, o mensaje informativo
-    • No hay contexto suficiente para entender qué se necesita
-    • El contenido está corrupto o es incoherente
-    • Son notificaciones automáticas del sistema
-    • Solo se pregunta por información sin solicitar acción
-    
-    **REGLA DE EQUILIBRIO:** Debe haber una solicitud evidente y procesable para ser ALTA/BAJA"""
+    ❌ Falta información CRÍTICA para ejecutar (usuario, sistema, contexto)
+    ❌ Es solo una PREGUNTA o CONSULTA ("¿Podrían...?", "¿Alguien sabe...?")
+    ❌ Es INFORMATIVO (reportes, notificaciones, actualizaciones)
+    ❌ Es AMBIGUO ("ayuda con algo", "apoyo con un tema", "revisar hilos")
+    ❌ Solo dice "solicito apoyo" sin especificar QUÉ acción exacta tomar
+    ❌ Solicitud VAGA: "instalar programas" sin decir para quién/dónde
+    ❌ Comunicación general (saludos, felicitaciones, agradecimientos)
+    ❌ El contenido está corrupto o es incoherente
+
+    **EJEMPLOS INVÁLIDOS (NO CLASIFICABLE):**
+    • "¿Podrían enviar la clave de VPN?" → PREGUNTA
+    • "Apoyo eliminando movimiento de POS" → Falta contexto (¿cuál movimiento?)
+    • "Instalar Network Client, exacqVision, etc." → Falta usuario/equipo
+    • "Cambio de estado para pedido" → ¿Qué pedido? ¿Qué estado?
+    • "Revisar hilos abortados" → ¿Qué hacer con ellos exactamente?
+
+    **REGLA DE ORO:**
+    Si NO tienes suficiente información para ejecutar la acción sin preguntar más detalles → NO CLASIFICABLE
+    Las palabras "solicito", "apoyo", "ayuda" NO garantizan ALTA/BAJA → necesitas CONTEXTO COMPLETO"""
 
     # 8. FORMATO DE RESPUESTA
     response_format = """
@@ -336,17 +424,17 @@ def classify_email(email_body: str, debug: bool = False) -> str:
             model = azure_deployment_name,
             messages = [
                 {
-                    "role": "system", 
-                    "content": "Eres un especialista en clasificación de solicitudes de gestión y soporte técnico. Tu objetivo es identificar CUALQUIER solicitud de acción técnica o administrativa como ALTA/BAJA. Solo usa NO CLASIFICABLE si el correo es completamente ambiguo. Responde únicamente con la clasificación solicitada."
+                    "role": "system",
+                    "content": "Eres un clasificador CONSERVADOR de solicitudes técnicas. Solo clasifica como ALTA/BAJA si hay una solicitud ESPECÍFICA con TODA la información necesaria para ejecutarla (usuario, sistema, contexto completo). Si falta información crítica, es una pregunta/consulta, o es ambiguo → clasifica como NO CLASIFICABLE. Ante la duda, prefiere NO CLASIFICABLE. Las palabras 'solicito', 'apoyo', 'ayuda' no son suficientes por sí solas. Responde únicamente con la clasificación."
                 },
                 {
-                    "role": "user", 
+                    "role": "user",
                     "content": prompt
                 }
             ],
-            temperature = 0.05,  # Reducido para mayor consistencia
-            max_tokens = 20,     # Aumentado ligeramente
-            stop = ["\n", ".", "**", "Explicación"] 
+            temperature = 0.05,  # Bajo para mayor consistencia
+            max_tokens = 20,
+            stop = ["\n", ".", "**", "Explicación"]
         )
 
         classification = response.choices[0].message.content.strip()
@@ -354,9 +442,10 @@ def classify_email(email_body: str, debug: bool = False) -> str:
         # Limpieza y normalización de la respuesta
         classification = classification.replace('"', '').replace("'", '').replace('`', '')
         classification = classification.upper()
-        
-        # Mapeo ampliado de posibles variaciones
+
+        # Mapeo RESTRICTIVO - Solo términos explícitos y claros
         classification_mapping = {
+            # Mapeos explícitos ALTA/BAJA
             "ALTA DE PERSONAL": "ALTA/BAJA",
             "BAJA DE PERSONAL": "ALTA/BAJA",
             "ALTA DE USUARIO": "ALTA/BAJA",
@@ -365,55 +454,44 @@ def classify_email(email_body: str, debug: bool = False) -> str:
             "ALTA": "ALTA/BAJA",
             "BAJA": "ALTA/BAJA",
             "NUEVO INGRESO": "ALTA/BAJA",
-            "INGRESO": "ALTA/BAJA",
-            "INCORPORACIÓN": "ALTA/BAJA",
-            "DESVINCULACIÓN": "ALTA/BAJA",
-            "RETIRO": "ALTA/BAJA",
-            "TERMINACIÓN": "ALTA/BAJA",
-            "MODIFICACIÓN": "ALTA/BAJA",
-            "CAMBIO": "ALTA/BAJA",
-            "RESET": "ALTA/BAJA",
-            "LIBERACIÓN": "ALTA/BAJA",
-            "REVISIÓN": "ALTA/BAJA",
-            "SOPORTE": "ALTA/BAJA",
-            "APOYO": "ALTA/BAJA",
-            "AYUDA": "ALTA/BAJA",
-            "GESTIÓN": "ALTA/BAJA",
-            "CONFIGURACIÓN": "ALTA/BAJA",
-            "ACCESO": "ALTA/BAJA",
-            "USUARIO": "ALTA/BAJA",
-            "PERFIL": "ALTA/BAJA",
-            "PERMISO": "ALTA/BAJA",
-            "LICENCIA": "ALTA/BAJA",
-            "CONTRASEÑA": "ALTA/BAJA",
-            "MFA": "ALTA/BAJA",
+
+            # Mapeos explícitos NO CLASIFICABLE
             "NO CLASIFICABLE": "NO CLASIFICABLE",
             "AMBIGUO": "NO CLASIFICABLE",
             "CONFUSO": "NO CLASIFICABLE",
-            "INCIERTO": "NO CLASIFICABLE"
+            "INCIERTO": "NO CLASIFICABLE",
+            "PREGUNTA": "NO CLASIFICABLE",
+            "CONSULTA": "NO CLASIFICABLE",
+            "INFORMATIVO": "NO CLASIFICABLE",
+            "INCOMPLETO": "NO CLASIFICABLE",
+            "FALTA INFORMACIÓN": "NO CLASIFICABLE",
+            "FALTA CONTEXTO": "NO CLASIFICABLE"
         }
-        
+
         # Normalización usando el mapeo
         if classification in classification_mapping:
             final_classification = classification_mapping[classification]
-        # Verificación por palabras clave técnicas
+        # Verificación ESTRICTA por palabras NO CLASIFICABLE (prioridad)
+        elif any(word in classification for word in [
+            "NO", "CLASIFICABLE", "AMBIGUO", "CONFUSO", "INCIERTO",
+            "PREGUNTA", "CONSULTA", "INFORMATIVO", "FALTA", "INCOMPLETO",
+            "VAGO", "INSUFICIENTE", "INDEFINIDO"
+        ]):
+            final_classification = "NO CLASIFICABLE"
+        # Verificación RESTRICTIVA por acciones específicas de ALTA/BAJA
         elif any(keyword in classification for keyword in [
-            "ALTA", "BAJA", "CREAR", "ELIMINAR", "MODIFICAR", "CAMBIAR", 
-            "RESET", "LIBERAR", "REVISAR", "APOYO", "AYUDA", "SOPORTE",
-            "ACCESO", "USUARIO", "PERFIL", "PERMISO", "LICENCIA", "MFA",
-            "CONFIGURAR", "INSTALAR", "ACTIVAR", "DESACTIVAR", "BLOQUEAR",
-            "DESBLOQUEAR", "ASIGNAR", "REVOCAR", "AUTORIZAR"
+            "ALTA DE", "BAJA DE", "CREAR USUARIO", "ELIMINAR USUARIO",
+            "RESET MFA", "LIBERAR PEDIDO", "CAMBIAR LICENCIA"
         ]):
             final_classification = "ALTA/BAJA"
-        # Verificación por palabras de no clasificación
-        elif any(word in classification for word in ["NO", "CLASIFICABLE", "AMBIGUO", "CONFUSO", "INCIERTO"]):
-            final_classification = "NO CLASIFICABLE"
         else:
-            # CRITERIO PERMISIVO: Si no se puede determinar claramente, prefiere ALTA/BAJA
-            # ya que la mayoría de correos en este contexto son solicitudes técnicas
-            if len(classification) > 0 and not any(neg in classification for neg in ["ERROR", "FAIL", "INVALID"]):
+            # CRITERIO CONSERVADOR: Si no está claro → NO CLASIFICABLE por defecto
+            # Solo aceptar ALTA/BAJA si la respuesta contiene términos muy específicos
+            alta_baja_keywords = ["ALTA", "BAJA", "CREAR", "ELIMINAR", "RESET", "LIBERAR"]
+            if any(keyword in classification for keyword in alta_baja_keywords):
                 final_classification = "ALTA/BAJA"
             else:
+                # POR DEFECTO: NO CLASIFICABLE (criterio conservador)
                 final_classification = "NO CLASIFICABLE"
         
         if debug:

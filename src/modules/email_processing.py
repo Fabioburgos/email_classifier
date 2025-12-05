@@ -234,6 +234,21 @@ class EmailProcessing:
             print(f"\nResultado de procesamiento:")
             print(f"Imágenes en binary: {image_counter}")
             print(f"Otros attachments: {len(processed_attachments)}")
+        
+            # *** NUEVO: AGREGAR ATTACHMENTS TAMBIÉN A BINARY ***
+            attachment_counter = 0
+            for att in processed_attachments:
+                key = f"attachment_{attachment_counter}"
+                binary_data[key] = {
+                    'contentType': att['contentType'],
+                    'data': att['contentBytes'],  # El base64
+                    'name': att['name'],
+                    'size': att['size']
+                }
+                print(f"Agregado a binary_data['{key}']: {att['name']}")
+                attachment_counter += 1
+            
+            print(f"Total en binary: {image_counter} imágenes + {attachment_counter} attachments")
             
             # 7. OBTENER EL .EML COMPLETO
             print(f"\nOBTENIENDO ARCHIVO .EML DEL EMAIL PRINCIPAL")
@@ -286,16 +301,40 @@ class EmailProcessing:
             }
 
             # *** AGREGAR EL .EML PRINCIPAL A LOS ATTACHMENTS ***
+            # CRÍTICO: SIEMPRE debe agregarse para TODOS los correos (threads y no-threads)
             if eml_base64:
-                email_data["json"]["attachments"].append({
+                eml_attachment = {
                     "name": f"{message_id}.eml",
                     "contentType": "message/rfc822",
                     "size": len(eml_base64),
                     "contentBytes": eml_base64
-                })
-                print("Archivo .eml agregado a attachments")
+                }
+                email_data["json"]["attachments"].append(eml_attachment)
+
+                # *** NUEVO: AGREGAR .EML TAMBIÉN A BINARY CON CLAVE FIJA "eml" ***
+                binary_data["eml"] = {
+                    'contentType': "message/rfc822",
+                    'data': eml_base64,
+                    'name': f"{message_id}.eml",
+                    'size': len(eml_base64)
+                }
+
+                print(f"\n{'='*80}")
+                print("ARCHIVO .EML AGREGADO A ATTACHMENTS")
+                print(f"{'='*80}")
+                print(f"Nombre: {eml_attachment['name']}")
+                print(f"Tipo: {eml_attachment['contentType']}")
+                print(f"Tamaño base64: {len(eml_base64)} caracteres")
+                print(f"Tamaño estimado bytes: {len(eml_base64) * 3 // 4} bytes")
+                print(f"Total attachments en payload: {len(email_data['json']['attachments'])}")
+                print(f"{'='*80}\n")
             else:
-                print("ADVERTENCIA: No se pudo agregar el archivo .eml a attachments")
+                print(f"\n{'!'*80}")
+                print("ERROR CRÍTICO: NO SE PUDO OBTENER EL ARCHIVO .EML")
+                print(f"{'!'*80}")
+                print("El .eml NO será incluido en el payload")
+                print("Verificar permisos de Graph API y conectividad")
+                print(f"{'!'*80}\n")
            
             # *** LOGGING COMPLETO DEL JSON FINAL ***
             print(f"\n" + "=" * 100)
@@ -376,30 +415,45 @@ class EmailProcessing:
                 errores.append("'binary' debe ser un objeto")
             elif len(binary_data) > 0:
                 print(f"binary es un diccionario con {len(binary_data)} claves")
-                for key, img in binary_data.items():
-                        if not key.startswith('image_'):
-                            errores.append(f"Clave inesperada en binary: '{key}' (se espera formato 'image_N')")
-                            continue
-                        
-                        # Extraer el número después de 'image_'
+                for key, item in binary_data.items():
+                    # Validar formato de clave: image_N, attachment_N, o "eml"
+                    is_valid_key = False
+                    
+                    if key == "eml":
+                        # Clave fija para el archivo .EML
+                        is_valid_key = True
+                    elif key.startswith('image_'):
+                        # Formato: image_0, image_1, etc.
                         try:
                             int(key.split('_')[1])
+                            is_valid_key = True
                         except (IndexError, ValueError):
-                            errores.append(f"Formato de clave inválido: '{key}' (debe ser 'image_0', 'image_1', etc.)")
-                            continue
-                        
-                        # Validar que el valor sea un objeto
-                        if not isinstance(img, dict):
-                            errores.append(f"'binary.{key}' debe ser un objeto")
-                            continue
-                        
-                        for field in ["contentType", "data", "name", "size"]:
-                            if field not in img:
-                                errores.append(f"Falta 'binary.{key}.{field}'")
-                            elif field in ["contentType", "data", "name"] and not isinstance(img[field], str):
-                                errores.append(f"'binary.{key}.{field}' debe ser string")
-                            elif field == "size" and not isinstance(img[field], int):
-                                errores.append(f"'binary.{key}.size' debe ser int")
+                            pass
+                    elif key.startswith('attachment_'):
+                        # Formato: attachment_0, attachment_1, etc.
+                        try:
+                            int(key.split('_')[1])
+                            is_valid_key = True
+                        except (IndexError, ValueError):
+                            pass
+                    
+                    if not is_valid_key:
+                        errores.append(f"Clave inesperada en binary: '{key}' (se espera 'image_N', 'attachment_N', o 'eml')")
+                        continue
+                    
+                    # Validar que el valor sea un objeto
+                    if not isinstance(item, dict):
+                        errores.append(f"'binary.{key}' debe ser un objeto")
+                        continue
+                    
+                    # Validar campos requeridos
+                    for field in ["contentType", "data", "name", "size"]:
+                        if field not in item:
+                            errores.append(f"Falta 'binary.{key}.{field}'")
+                        elif field in ["contentType", "data", "name"] and not isinstance(item[field], str):
+                            errores.append(f"'binary.{key}.{field}' debe ser string")
+                        elif field == "size" and not isinstance(item[field], int):
+                            errores.append(f"'binary.{key}.size' debe ser int")
             
             # ========== VALIDACIÓN ATTACHMENTS ==========
             attachments = json_data.get('attachments', [])

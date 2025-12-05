@@ -31,3 +31,7 @@ requirements-local.txt
 
 # Otros
 *.sqlite3
+
+# Archivos de configuración de contenedores
+Makefile
+verify-setup.sh

@@ -188,6 +188,9 @@ def lambda_handler(event, context):
 
             # Clasificar notificaciones
             for notification in notifications:
+                if notification.get("clientState") == "orchestrator-invoked":
+                    notification["changeType"] = "created"
+                    print("MODIFICACIÓN MCP: changeType 'created' inyectado debido a 'orchestrator-invoked'.")
                 if hil_forwarder_initialized:
 
                     if hil_forwarder.detect_hil_notification(notification):
@@ -222,17 +225,33 @@ def lambda_handler(event, context):
                     "detalles": inbox_result["detalles"]
                 }
 
-            # Procesar notificaciones HIL
+            # DESHABILITADO: Procesamiento de notificaciones HIL (reenvío a correo destino)
+            # Los emails ahora solo se MUEVEN a HIL, pero NO se reenvían
             if hil_notifications and hil_forwarder_initialized:
-                print(f'Procesando {len(hil_notifications)} notificaciones HIL...')
-                
-                hil_result = hil_forwarder.process_hil_notifications_batch(hil_notifications)
+                print(f'\n{"="*80}')
+                print(f'NOTIFICACIONES HIL DETECTADAS: {len(hil_notifications)}')
+                print(f'{"="*80}')
+                print('PROCESAMIENTO HIL DESHABILITADO')
+                print('Los emails en HIL NO serán reenviados a correo destino')
+                print('Solo permanecerán en la carpeta HIL')
+                print(f'{"="*80}\n')
+
+                # NO procesar, solo registrar
                 results_combined["hil_processing"] = {
-                    "procesadas": hil_result.get("total_notificaciones", 0),
-                    "emails_reenviados": hil_result.get("emails_reenviados", 0),
-                    "errores": hil_result.get("errores", 0),
-                    "detalles": hil_result.get("detalles", [])
+                    "procesadas": len(hil_notifications),
+                    "emails_reenviados": 0,
+                    "errores": 0,
+                    "detalles": ["HIL forwarding deshabilitado - emails solo movidos a carpeta"]
                 }
+
+                # CÓDIGO ORIGINAL DESHABILITADO:
+                # hil_result = hil_forwarder.process_hil_notifications_batch(hil_notifications)
+                # results_combined["hil_processing"] = {
+                #     "procesadas": hil_result.get("total_notificaciones", 0),
+                #     "emails_reenviados": hil_result.get("emails_reenviados", 0),
+                #     "errores": hil_result.get("errores", 0),
+                #     "detalles": hil_result.get("detalles", [])
+                # }
             
             print("=== RESUMEN FINAL COMBINADO ===")
             print(f"Total notificaciones: {results_combined['total_notifications']}")
