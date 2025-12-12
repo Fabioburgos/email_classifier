@@ -2,7 +2,6 @@
 
 import time
 import requests
-from .graph_client import GraphClient
 
 class FolderManager:
     # CACHÉ DE CLASE - Persiste durante toda la ejecución Lambda
@@ -10,8 +9,14 @@ class FolderManager:
     _cache_timestamp = None
     _cache_ttl = 300  # 5 minutos
 
-    def __init__(self):
-        self.graph_client = GraphClient()
+    def __init__(self, graph_client):
+        """
+        Inicializa FolderManager con dependencias inyectadas.
+
+        Args:
+            graph_client: Instancia de GraphClient ya configurada
+        """
+        self.graph_client = graph_client
 
     def clear_cache(self):
         """Limpia el caché manualmente si es necesario"""

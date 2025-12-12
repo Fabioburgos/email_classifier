@@ -7,13 +7,16 @@ sys.path.append(str(Path(__file__).parent / "src"))
 
 import os
 import json
-from src.classifier import classify_email 
-from src.email_forwarder import hil_forwarder
-from src.email_processor import email_processor
+from src.classifier import classify_email
+from src.email_forwarder import HILEmailForwarder
+from src.email_processor import EmailProcessor
 
 def lambda_handler(event, context):
     """
     Maneja las solicitudes entrantes a la función Lambda.
+    
+    MULTI-TENANT: Soporta recibir subscription_id en el body para
+    obtener credenciales dinámicamente de DynamoDB.
     """
     try:
         print("Lambda iniciado")
@@ -46,20 +49,6 @@ def lambda_handler(event, context):
             event.get('requestContext', {}).get('http', {}).get('method') or 
             event.get('httpMethod', '')
         ).upper()
-
-        # Inicializar HIL FORWARDER
-        if hil_forwarder is None:
-            return {
-                "statusCode": 500,
-                "headers": {
-                    "Content-Type": "application/json"
-                },
-                "body": json.dumps(
-                    {
-                        "error": "Error al inicializar el HIL FORWARDER"
-                    }
-                )
-            }
         
         # Endpoint para mover emails a HIL
         if '/move-to-hil' in path and http_method == 'POST':
@@ -93,9 +82,27 @@ def lambda_handler(event, context):
                     )
                 }
             
+            # =================================================================
+            # MULTI-TENANT: Extraer subscription_id si viene en el body
+            # =================================================================
+            subscription_id = body.get("subscription_id")
+
+            if subscription_id:
+                print(f"[MULTI-TENANT] subscription_id detectado: {subscription_id[:40]}...")
+                print("[MULTI-TENANT] Usando credenciales de DynamoDB")
+            else:
+                print("[LEGACY] No se proporcionó subscription_id")
+                print("[LEGACY] Usando credenciales de variables de entorno")
+            # =================================================================
+
             # Procesar solicitud de mover a HIL
             try:
+                # =================================================================
+                # MULTI-TENANT: Crear instancia de EmailProcessor con subscription_id
+                # =================================================================
+                email_processor = EmailProcessor(subscription_id=subscription_id)
                 result = email_processor.process_hil_move_request_enhanced(body)
+                # =================================================================
 
                 if result['success']:
                     return {
@@ -172,6 +179,21 @@ def lambda_handler(event, context):
                 )
             }
         
+        # =================================================================
+        # MULTI-TENANT: EXTRAER subscription_id DEL BODY
+        # Este subscription_id se usará para todas las operaciones que requieran
+        # credenciales de Microsoft Graph (clasificación, procesamiento, etc.)
+        # =================================================================
+        subscription_id = body.get("subscription_id")
+        
+        if subscription_id:
+            print(f"[MULTI-TENANT] subscription_id detectado: {subscription_id[:40]}...")
+            print("[MULTI-TENANT] Modo multi-tenant activado")
+        else:
+            print("[LEGACY] No se proporcionó subscription_id")
+            print("[LEGACY] GraphClient usará credenciales de variables de entorno")
+        # =================================================================
+        
         # Detección de notificaciones de Microsoft Graph API
         if "value" in body and isinstance(body.get("value"), list):
             print("Notificaciones de Microsoft Graph detectadas")
@@ -183,8 +205,16 @@ def lambda_handler(event, context):
             inbox_notifications = []
             hil_notifications = []
 
-            # Inicializar HIL FORWARDER si hay notificaciones
-            hil_forwarder_initialized = hil_forwarder is not None
+            # =================================================================
+            # MULTI-TENANT: Crear HILEmailForwarder con subscription_id
+            # =================================================================
+            try:
+                hil_forwarder = HILEmailForwarder(subscription_id=subscription_id)
+                hil_forwarder_initialized = True
+            except Exception as e:
+                print(f"ADVERTENCIA: No se pudo inicializar HILEmailForwarder: {e}")
+                hil_forwarder_initialized = False
+            # =================================================================
 
             # Clasificar notificaciones
             for notification in notifications:
@@ -217,7 +247,16 @@ def lambda_handler(event, context):
                 print(f'Procesando {len(inbox_notifications)} notificaciones INBOX...')
                 target_lambda_url = os.environ.get('TARGET_LAMBDA_URL')
 
-                inbox_result = email_processor.process_notifications(inbox_notifications, target_lambda_url)
+                # =================================================================
+                # MULTI-TENANT: Crear instancia de EmailProcessor con subscription_id
+                # =================================================================
+                email_processor = EmailProcessor(subscription_id=subscription_id)
+                inbox_result = email_processor.process_notifications(
+                    inbox_notifications,
+                    target_lambda_url
+                )
+                # =================================================================
+                
                 results_combined["inbox_processing"] = {
                     "procesadas": inbox_result["procesadas"],
                     "exitosas": inbox_result["exitosas"],
@@ -290,7 +329,10 @@ def lambda_handler(event, context):
             }
         
         print("Procesando clasificación directa")
+
+        # Clasificar email (usa Azure OpenAI, no requiere subscription_id)
         classification = classify_email(email_body)
+        
         print(f"Clasificación: {classification}")
 
         return {
@@ -307,6 +349,9 @@ def lambda_handler(event, context):
     
     except Exception as e:
         print(f"Error general en lambda_handler: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        
         return {
             "statusCode": 500,
             "headers": {

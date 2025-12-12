@@ -12,13 +12,23 @@ from src.modules.email_operations import EmailOperations
 from src.modules.email_processing import EmailProcessing
 
 class EmailProcessor:
-    def __init__(self):
-        # Inicializar GraphClient
-        self.graph_client = GraphClient()
-        self.email_search = EmailSearch()
-        self.folder_manager = FolderManager()
-        self.email_operations = EmailOperations()
-        self.email_processing = EmailProcessing()
+    def __init__(self, subscription_id=None):
+        """
+        Inicializa el procesador de emails con inyección de dependencias.
+
+        Args:
+            subscription_id (str, optional): ID de suscripción para obtener credenciales
+                                            de DynamoDB (multi-tenant).
+                                            Si no se proporciona, usa variables de entorno (legacy).
+        """
+        # Inicializar GraphClient con subscription_id (multi-tenant o legacy)
+        self.graph_client = GraphClient(subscription_id=subscription_id)
+
+        # Inyectar GraphClient en todos los módulos dependientes
+        self.folder_manager = FolderManager(self.graph_client)
+        self.email_search = EmailSearch(self.graph_client, self.folder_manager)
+        self.email_operations = EmailOperations(self.graph_client, self.email_search, self.folder_manager)
+        self.email_processing = EmailProcessing(self.email_operations)
 
         # NUEVO: URL del pre-clasificador
         self.pre_classifier_url = os.environ.get('PRE_CLASSIFIER_URL', '')
@@ -842,6 +852,3 @@ class EmailProcessor:
                 'error': error_msg,
                 'error_type': 'critical_exception'
             }
-
-# Instancia global para Lambda
-email_processor = EmailProcessor()

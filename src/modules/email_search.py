@@ -2,13 +2,18 @@
 
 import time
 import requests
-from .graph_client import GraphClient
-from .folder_manager import FolderManager
 
 class EmailSearch:
-    def __init__(self):
-        self.graph_client = GraphClient()
-        self.folder_manager = FolderManager()
+    def __init__(self, graph_client, folder_manager):
+        """
+        Inicializa EmailSearch con dependencias inyectadas.
+
+        Args:
+            graph_client: Instancia de GraphClient ya configurada
+            folder_manager: Instancia de FolderManager ya configurada
+        """
+        self.graph_client = graph_client
+        self.folder_manager = folder_manager
 
     def get_message_with_retry(self, message_id, max_attempts=3):
         """

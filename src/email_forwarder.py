@@ -11,10 +11,21 @@ from src.modules.email_search import EmailSearch
 from src.modules.folder_manager import FolderManager
 
 class HILEmailForwarder:
-    def __init__(self):
-        self.graph_client = GraphClient()
-        self.email_search = EmailSearch()
-        self.folder_manager = FolderManager()
+    def __init__(self, subscription_id=None):
+        """
+        Inicializa HILEmailForwarder con inyección de dependencias.
+
+        Args:
+            subscription_id (str, optional): ID de suscripción para obtener credenciales
+                                            de DynamoDB (multi-tenant).
+                                            Si no se proporciona, usa variables de entorno (legacy).
+        """
+        # Inicializar GraphClient con subscription_id
+        self.graph_client = GraphClient(subscription_id=subscription_id)
+
+        # Inyectar GraphClient en módulos dependientes
+        self.folder_manager = FolderManager(self.graph_client)
+        self.email_search = EmailSearch(self.graph_client, self.folder_manager)
 
         # Configuración desde variables de entorno 
         self.forward_to_email = os.environ.get('HIL_FORWARD_TO_EMAIL')
@@ -615,7 +626,7 @@ class HILEmailForwarder:
             print(f'Errores: {results["errores"]}')
             
             return results
-            
+
         except Exception as e:
             print(f'Error procesando lote HIL: {str(e)}')
             return {
@@ -623,4 +634,5 @@ class HILEmailForwarder:
                 "error": str(e)
             }
 
-hil_forwarder = HILEmailForwarder()
+# NOTA: Instancia global eliminada para soporte multi-tenant
+# Ahora se crea dinámicamente en handler.py con subscription_id por request

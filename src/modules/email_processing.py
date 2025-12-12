@@ -4,15 +4,20 @@ import re
 import json
 import datetime
 import requests
-from .email_operations import EmailOperations
 from utils.email_normalizer import EmailBodyNormalizer
 from utils.email_conversation_parser import extract_email_history
 
 
 class EmailProcessing:
-    def __init__(self):
+    def __init__(self, email_operations):
+        """
+        Inicializa EmailProcessing con dependencias inyectadas.
+
+        Args:
+            email_operations: Instancia de EmailOperations ya configurada
+        """
         self.normalizer = EmailBodyNormalizer()
-        self.email_operations = EmailOperations()
+        self.email_operations = email_operations
 
     def extract_plain_text_from_html(self, html_content):
         """

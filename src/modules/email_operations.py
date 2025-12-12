@@ -2,15 +2,20 @@
 
 import base64
 import requests
-from .graph_client import GraphClient
-from .email_search import EmailSearch
-from .folder_manager import FolderManager
 
 class EmailOperations:
-    def __init__(self):
-        self.graph_client = GraphClient()
-        self.email_search = EmailSearch()
-        self.folder_manager = FolderManager()
+    def __init__(self, graph_client, email_search, folder_manager):
+        """
+        Inicializa EmailOperations con dependencias inyectadas.
+
+        Args:
+            graph_client: Instancia de GraphClient ya configurada
+            email_search: Instancia de EmailSearch ya configurada
+            folder_manager: Instancia de FolderManager ya configurada
+        """
+        self.graph_client = graph_client
+        self.email_search = email_search
+        self.folder_manager = folder_manager
 
     def get_full_email(self, message_id):
         """
