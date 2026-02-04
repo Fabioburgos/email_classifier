@@ -9,6 +9,48 @@ from utils.email_normalizer import EmailBodyNormalizer
 from utils.email_conversation_parser import extract_email_history
 
 
+def sanitize_filename(subject, max_length=100):
+    """
+    Sanitiza el subject del email para usarlo como nombre de archivo.
+
+    Args:
+        subject (str): Subject del email
+        max_length (int): Longitud máxima del nombre
+
+    Returns:
+        str: Nombre de archivo sanitizado
+    """
+    if not subject or subject.strip() == '':
+        return 'Sin_Asunto'
+
+    # Remover caracteres no permitidos en nombres de archivo
+    # Windows: < > : " / \ | ? *
+    # También remover saltos de línea y tabulaciones
+    clean = re.sub(r'[<>:"/\\|?*\r\n\t]', '', subject)
+
+    # Reemplazar múltiples espacios por uno solo
+    clean = re.sub(r'\s+', ' ', clean)
+
+    # Reemplazar espacios por guiones bajos
+    clean = clean.replace(' ', '_')
+
+    # Remover guiones bajos múltiples
+    clean = re.sub(r'_+', '_', clean)
+
+    # Remover guiones bajos al inicio y final
+    clean = clean.strip('_')
+
+    # Truncar si es muy largo
+    if len(clean) > max_length:
+        clean = clean[:max_length]
+
+    # Si después de limpiar queda vacío, usar valor por defecto
+    if not clean:
+        return 'Sin_Asunto'
+
+    return clean
+
+
 class EmailProcessing:
     def __init__(self):
         self.normalizer = EmailBodyNormalizer()
@@ -303,8 +345,13 @@ class EmailProcessing:
             # *** AGREGAR EL .EML PRINCIPAL A LOS ATTACHMENTS ***
             # CRÍTICO: SIEMPRE debe agregarse para TODOS los correos (threads y no-threads)
             if eml_base64:
+                # Sanitizar el subject para usarlo como nombre de archivo
+                email_subject = message.get('subject', 'Sin asunto')
+                sanitized_subject = sanitize_filename(email_subject)
+                eml_filename = f"{sanitized_subject}.eml"
+
                 eml_attachment = {
-                    "name": f"{message_id}.eml",
+                    "name": eml_filename,
                     "contentType": "message/rfc822",
                     "size": len(eml_base64),
                     "contentBytes": eml_base64
@@ -315,7 +362,7 @@ class EmailProcessing:
                 binary_data["eml"] = {
                     'contentType': "message/rfc822",
                     'data': eml_base64,
-                    'name': f"{message_id}.eml",
+                    'name': eml_filename,
                     'size': len(eml_base64)
                 }
 
